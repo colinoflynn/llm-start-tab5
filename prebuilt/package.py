@@ -144,7 +144,7 @@ def main():
     ap.add_argument("--v3", help="build folder for chips v3.0 and newer")
     ap.add_argument("--out", required=True, help="output folder (created; existing files with the same names replaced)")
     ap.add_argument("--version", help="version label (default: date + git commit)")
-    ap.add_argument("--repo-url", default="https://github.com/OWNER/tab5-starter  (placeholder: set when published)")
+    ap.add_argument("--repo-url", default="https://github.com/colinoflynn/llm-start-tab5")
     a = ap.parse_args()
     if not a.v1 and not a.v3:
         die("give --v1 and/or --v3")

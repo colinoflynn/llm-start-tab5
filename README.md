@@ -69,8 +69,7 @@ start"*. The steps it will take:
 ### 1. Try the tour without installing anything big (5 minutes)
 
 Download `tab5-tour-<version>.zip` from the
-**[Releases page](https://github.com/OWNER/tab5-starter/releases/latest)**
-<!-- PLACEHOLDER: replace OWNER/tab5-starter with the real GitHub path once the repo is published. -->
+**[Releases page](https://github.com/colinoflynn/llm-start-tab5/releases/latest)**
 and unzip it. It contains the tour for both kinds of ESP32-P4 chip and `flash.py`, which
 asks the Tab5 which chip it has and flashes the matching image. All it needs is Python 3
 and Espressif's `esptool`:

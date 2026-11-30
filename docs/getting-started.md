@@ -40,8 +40,8 @@ dark and nothing answers, a single short click is the cure.
 For trying the demos. Needs Python 3 and `esptool` (Espressif's flashing tool, ~5 MB).
 
 1. Download `tab5-tour-<version>.zip` from the repo's **Releases** page
-   (`https://github.com/OWNER/tab5-starter/releases/latest`; PLACEHOLDER until the
-   repo is published) and unzip it.
+   (`https://github.com/colinoflynn/llm-start-tab5/releases/latest`)
+   and unzip it.
    It contains `tab5-tour-<version>-chip-v1.bin`, `...-chip-v3.bin`, `flash.py`,
    `manifest.json` (checksums) and a short `README.txt`.
 2. Install esptool and flash, in the unzipped folder:

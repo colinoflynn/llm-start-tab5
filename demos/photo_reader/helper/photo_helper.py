@@ -278,7 +278,7 @@ def main():
     mode = "MOCK answers" if args.mock else ("Tesseract OCR" if shutil.which("tesseract")
                                              else "no Tesseract found: 'read' will explain how to install it")
     print(f"Photo helper listening on port {args.port} ({mode}).")
-    print("Tell the Tab5 where to send photos (Tab5 on USB, from the tab5-starter folder):")
+    print("Tell the Tab5 where to send photos (Tab5 on USB, from the repo folder):")
     for a in lan_addresses():
         print(f"    python tools/tab5.py photo helper http://{a}:{args.port}")
     print(f"Status page: http://localhost:{args.port}/   Stop with Ctrl+C.")

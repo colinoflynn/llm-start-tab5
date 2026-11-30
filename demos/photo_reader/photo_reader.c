@@ -166,7 +166,7 @@ static void show_setup_help(void)
         show_message(
             "No Claude API key on this Tab5 yet.\n\n"
             "1. Make a key at platform.claude.com (API keys).\n"
-            "2. On your computer, in the tab5-starter folder, run:\n"
+            "2. On your computer, in the repo folder, run:\n"
             "   python demos/photo_reader/set_key.py\n"
             "   It asks for the key and stores it on the Tab5\n"
             "   (not in the repo, never on screen).\n\n"

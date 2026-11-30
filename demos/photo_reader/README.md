@@ -38,7 +38,7 @@ your own network.
 
 1. Make a key at [platform.claude.com](https://platform.claude.com) -> API keys.
    Setting a monthly spend limit there is a good idea.
-2. With the Tab5 plugged in by USB, from the `tab5-starter` folder:
+2. With the Tab5 plugged in by USB, from the repo folder:
 
    ```
    python demos/photo_reader/set_key.py
