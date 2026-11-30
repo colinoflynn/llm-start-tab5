@@ -29,7 +29,7 @@
 static const char *TAG = "tab5_remote";
 
 #define CHUNK 4096
-#define MAX_CMDS 24
+#define MAX_CMDS 64
 
 typedef struct {
     const char *name;
@@ -81,6 +81,8 @@ void tab5_remote_add_command(const char *name, const char *help, tab5_remote_cmd
 {
     if (s_ncmds < MAX_CMDS) {
         s_cmds[s_ncmds++] = (cmd_t) { name, help, fn };
+    } else {
+        ESP_LOGW("tab5_remote", "command table full (%d): '%s' not added; raise MAX_CMDS", MAX_CMDS, name);
     }
 }
 
