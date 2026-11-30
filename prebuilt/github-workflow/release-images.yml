@@ -1,3 +1,6 @@
+# NOT ACTIVE here: to use it, copy this file to .github/workflows/release-images.yml
+# (pushing there needs a token with the "workflow" permission).
+#
 # Builds the tour for both ESP32-P4 chip families and packages flashable images.
 #
 #   - Every run (manual "Run workflow" or a pushed tag): the release zip is kept
