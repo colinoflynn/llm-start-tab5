@@ -67,8 +67,10 @@ esp_err_t tab5_rtc_save_system_time(void);
  * internet via tab5_time_sync() in tab5_wifi.h). */
 bool tab5_time_valid(void);
 /* Time zone for localtime()/strftime(), as a POSIX TZ string, e.g.
- * "UTC0", "CET-1CEST,M3.5.0,M10.5.0/3" (Berlin/Paris), "PST8PDT,M3.2.0,M11.1.0"
- * (California). save=true remembers it across reboots. Default "UTC0". */
+ * "AST4ADT,M3.2.0,M11.1.0" (Halifax, Nova Scotia), "UTC0", "CET-1CEST,M3.5.0,M10.5.0/3"
+ * (Berlin/Paris), "PST8PDT,M3.2.0,M11.1.0" (California). save=true remembers it
+ * across reboots. Until one is saved, TAB5_DEFAULT_TZ is used (Halifax, NS, Canada). */
+#define TAB5_DEFAULT_TZ "AST4ADT,M3.2.0,M11.1.0"
 void tab5_time_set_timezone(const char *posix_tz, bool save);
 void tab5_time_get_timezone(char *buf, size_t len);
 

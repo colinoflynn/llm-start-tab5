@@ -14,12 +14,18 @@ cJSON *j = tab5_net_get_json(url, NULL, &status);           // HTTPS GET + parse
 double t = tab5_json_number(j, "current.temperature_2m", NAN); // pick a field by its path
 ```
 
-The same URL works in your browser, so you can look at exactly what the Tab5 receives:
-<https://api.open-meteo.com/v1/forecast?latitude=52.52&longitude=13.41&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto>
+The same URL works in your browser, so you can look at exactly what the Tab5 receives
+(this one is for Halifax, Nova Scotia, the default place):
+<https://api.open-meteo.com/v1/forecast?latitude=44.6488&longitude=-63.5752&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto>
 
 ## What to try
-- Pick another city in the list (top left). The choice is saved on the Tab5.
+- Tap the place button (top left, "Halifax, NS" at first) to open the place list. It
+  scrolls and has three sections: **Nova Scotia, Canada** (Halifax, Dartmouth, Sydney,
+  Truro, New Glasgow, Yarmouth, Kentville, Bridgewater, Amherst, Antigonish, Lunenburg,
+  Wolfville, Digby), **Other cities** (Berlin, London, Paris, ...), and **Anywhere else**.
+  Your choice is saved on the Tab5.
 - Pick "Custom: type lat/lon" and type any latitude/longitude (south and west are negative).
+- Add your own places to the `CITIES` list at the top of `weather.c` (each has a section).
 - Press Refresh. Otherwise it refreshes every 15 minutes (Open-Meteo asks for gentle use).
 - No Wi-Fi yet? Tap the Wi-Fi button (top right) and choose your network.
 
@@ -32,6 +38,8 @@ Remote command `weather` (send it with `python tools/tab5.py weather ...`):
 | Command | What it does |
 | --- | --- |
 | `weather` | print the place and the last forecast that was received |
+| `weather places` | list the built-in places with their sections and coordinates |
+| `weather place truro` | pick a built-in place by (the start of) its name (saved) and refresh; `weather place "Sydney, A"` for Australia |
 | `weather 48.14 11.58` | set a custom location (saved) and refresh |
 | `weather refresh` | fetch again now |
 

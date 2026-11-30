@@ -86,7 +86,7 @@ From `tab5.h` (component `tab5_core`, always available):
 | LVGL lock from your own task | `tab5_lock(-1)` / `tab5_unlock()` (recursive, safe in callbacks too) |
 | Backlight 0-100 % | `tab5_backlight_set(p)`, `tab5_backlight_get()` |
 | All fingers (LVGL only sees the first) | `tab5_touch_read(points, TAB5_TOUCH_MAX)` from an `lv_timer` |
-| Real-time clock | `tab5_rtc_read/write`, `tab5_time_valid()`, `tab5_time_set_timezone(tz, save)` |
+| Real-time clock | `tab5_rtc_read/write`, `tab5_time_valid()`, `tab5_time_set_timezone(tz, save)` (until one is saved: `TAB5_DEFAULT_TZ`, Halifax, NS) |
 | Free memory to the log | `tab5_log_heap("label")` |
 | Your own remote command (for tests) | `tab5_remote_add_command("name", "help", fn)` + `tab5_remote_reply(...)` |
 | Open a demo / go back from code | `tab5_demo_launch("name")`, `tab5_demo_back()` |

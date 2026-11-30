@@ -78,8 +78,9 @@ ACTIONS = {
                        ("tap", 360, 504), ("sleep", 2),                                       # Play
                        ("tap", 360, 680), ("tap", 600, 504), ("sleep", 1), ("shot", "deleted"),  # select, Delete
                        ("cmd", "audio real", "")],
-    "wifi_clock": [("sleep", 2)],
-    "weather": [("cmd", "weather refresh", ""), ("sleep", 8), ("cmd", "weather", "ok 1")],
+    "wifi_clock": [("sleep", 2), ("cmd", "tz", "local ")],
+    "weather": [("cmd", "weather refresh", ""), ("sleep", 8), ("cmd", "weather", "ok 1"),
+                ("tap", 200, 135), ("sleep", 1), ("shot", "places"), ("tap", 200, 135)],  # place list
     "web_remote": [("sleep", 2)],
     "status_board": [("sleep", 15), ("cmd", "board", "All good")],
     "power_monitor": [("cmd", "power inject 7.62 -850", ""), ("sleep", 2), ("shot", "inject"),

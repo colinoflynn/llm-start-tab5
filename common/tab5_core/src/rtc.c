@@ -125,13 +125,23 @@ void tab5_time_set_timezone(const char *posix_tz, bool save)
 void tab5_time_get_timezone(char *buf, size_t len)
 {
     const char *tz = getenv("TZ");
-    snprintf(buf, len, "%s", tz ? tz : "UTC0");
+    snprintf(buf, len, "%s", tz ? tz : TAB5_DEFAULT_TZ);
 }
 
 static void cmd_tz(const char *args)
 {
     if (*args) {
-        tab5_time_set_timezone(args, true);
+        /* tools/tab5.py puts quotes around words with commas (every zone with summer
+         * time): drop them, else the quotes become part of the zone and it is invalid. */
+        char tz[64];
+        snprintf(tz, sizeof(tz), "%s", args);
+        char *p = tz;
+        size_t n = strlen(p);
+        if (n >= 2 && p[0] == '"' && p[n - 1] == '"') {
+            p[n - 1] = 0;
+            p++;
+        }
+        tab5_time_set_timezone(p, true);
     }
     char tz[64], now[64];
     tab5_time_get_timezone(tz, sizeof(tz));
@@ -145,7 +155,7 @@ static void cmd_tz(const char *args)
 
 void tab5_rtc_init(void)
 {
-    tab5_remote_add_command("tz", "[POSIX_TZ] show / set the time zone, e.g. tz CET-1CEST,M3.5.0,M10.5.0/3", cmd_tz);
+    tab5_remote_add_command("tz", "[POSIX_TZ] show / set the time zone, e.g. tz AST4ADT,M3.2.0,M11.1.0 (Halifax, NS; the default), tz UTC0", cmd_tz);
 
     struct tm utc;
     esp_err_t err = tab5_rtc_read(&utc);
@@ -164,7 +174,7 @@ void tab5_rtc_init(void)
 
 void tab5_tz_init(void)
 {
-    char tz[64] = "UTC0";
+    char tz[64] = TAB5_DEFAULT_TZ;    /* used until a time zone is saved */
     size_t len = sizeof(tz);
     nvs_handle_t h;
     if (nvs_open("tab5", NVS_READONLY, &h) == ESP_OK) {

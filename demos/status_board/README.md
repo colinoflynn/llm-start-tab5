@@ -8,7 +8,7 @@ fed by a web API, an HTTP health check, an MQTT topic or the Tab5 itself, colour
 rules you write in a JSON file. Tap a tile for details; a tile can also have a
 **webhook**: a button that sends an HTTP POST (with a JSON body) and shows the reply.
 
-Out of the box it shows: GitHub's public status, the temperature in Berlin (Open-Meteo),
+Out of the box it shows: GitHub's public status, the temperature in Halifax, Nova Scotia (Open-Meteo),
 an "is the internet there" check, the Tab5's uptime, free memory and Wi-Fi signal, and two
 MQTT tiles on the public test broker `test.mosquitto.org` (the Tab5 publishes its own
 uptime there every 30 s and shows it coming back; the other tile waits for your messages).

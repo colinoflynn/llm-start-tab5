@@ -17,10 +17,12 @@ static struct {
     lv_timer_t *timer;
 } s;
 
-/* A few common time zones (POSIX TZ strings). Add yours. */
+/* A few common time zones (POSIX TZ strings). Add yours. The first one is the
+ * factory default (TAB5_DEFAULT_TZ in tab5.h): Halifax, Nova Scotia, Canada. */
 static const struct { const char *name, *tz; } ZONES[] = {
+    { "Halifax, NS (Canada)", TAB5_DEFAULT_TZ },
     { "UTC", "UTC0" },
-    { "London", "GMT0BST,M3.5.0/1,M10.5.0" },
+    { "London (UK)", "GMT0BST,M3.5.0/1,M10.5.0" },
     { "Berlin / Paris / Madrid", "CET-1CEST,M3.5.0,M10.5.0/3" },
     { "Helsinki / Athens", "EET-2EEST,M3.5.0/3,M10.5.0/4" },
     { "New York", "EST5EDT,M3.2.0,M11.1.0" },
@@ -29,7 +31,7 @@ static const struct { const char *name, *tz; } ZONES[] = {
     { "India", "IST-5:30" },
     { "Shanghai / Singapore", "CST-8" },
     { "Tokyo", "JST-9" },
-    { "Sydney", "AEST-10AEDT,M10.1.0,M4.1.0/3" },
+    { "Sydney (Australia)", "AEST-10AEDT,M10.1.0,M4.1.0/3" },
 };
 #define NZONES (sizeof(ZONES) / sizeof(ZONES[0]))
 
@@ -57,6 +59,9 @@ static void tick(lv_timer_t *t)
 static void tz_changed(lv_event_t *e)
 {
     int i = lv_dropdown_get_selected(lv_event_get_target(e));
+    if (i >= (int)NZONES) {
+        return;    /* "Other": a zone set with the tz command, not in the list */
+    }
     tab5_time_set_timezone(ZONES[i].tz, true);
     tick(NULL);
 }
@@ -90,12 +95,18 @@ static void clock_start(lv_obj_t *screen)
     char cur[64];
     tab5_time_get_timezone(cur, sizeof(cur));
     lv_dropdown_clear_options(s.tz_dd);
+    int sel = -1;
     for (int i = 0; i < (int)NZONES; i++) {
         lv_dropdown_add_option(s.tz_dd, ZONES[i].name, LV_DROPDOWN_POS_LAST);
-        if (strcmp(cur, ZONES[i].tz) == 0) {
-            lv_dropdown_set_selected(s.tz_dd, i);
+        if (sel < 0 && strcmp(cur, ZONES[i].tz) == 0) {
+            sel = i;
         }
     }
+    if (sel < 0) {    /* set with `tab5.py tz ...` to a zone that is not in the list */
+        lv_dropdown_add_option(s.tz_dd, "Other (from tz command)", LV_DROPDOWN_POS_LAST);
+        sel = NZONES;
+    }
+    lv_dropdown_set_selected(s.tz_dd, sel);
     lv_obj_add_event_cb(s.tz_dd, tz_changed, LV_EVENT_VALUE_CHANGED, NULL);
 
     /* Wi-Fi picker in the lower part of the screen */

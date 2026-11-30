@@ -55,7 +55,7 @@ python tools/screenshot.py -o shot.png [--scale 2]  # the screen as PNG: LOOK at
 python tools/touch.py tap X Y | drag X1 Y1 X2 Y2 --ms 300      # x 0..719, y 0..1279
 python tools/tab5.py info | demos | launch NAME | back | help  # help lists every remote command
 python tools/tab5.py wifi status | scan | set "SSID" "PASSWORD" | test | forget
-python tools/tab5.py tz "CET-1CEST,M3.5.0,M10.5.0/3"           # time zone (POSIX TZ)
+python tools/tab5.py tz "AST4ADT,M3.2.0,M11.1.0"               # time zone (POSIX TZ); default Halifax, NS
 python tools/files.py ls /storage | get PATH | put LOCAL /storage/x | rm PATH
 python tools/camera.py inject pic.jpg | real | grab -o seen.jpg | orient [ROT MX MY --save]
 python tools/selftest.py [--passes 3 --full] [--only a,b]  # run every demo, drive it, report what broke (~5 min/pass)

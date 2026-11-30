@@ -6,13 +6,15 @@
  *   3. pick the fields out (tab5_json_number / tab5_json_text with a path)
  *   4. show them, with weather icons drawn from simple shapes
  *
- * The location is picked from a short city list or typed as latitude/longitude
- * and saved on the Tab5 (NVS). The forecast refreshes every 15 minutes, or when
+ * The location is picked from a list (Nova Scotia places first, then other
+ * cities, then "type lat/lon") and saved on the Tab5 (NVS). The forecast refreshes every 15 minutes, or when
  * you press Refresh. Network work runs in our own task, never in LVGL callbacks.
  *
  * Weather data by Open-Meteo.com (CC BY 4.0).
  */
 #include <string.h>
+#include <strings.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -31,19 +33,42 @@ static const char *TAG = "weather";
 #define DAYS 5
 #define REFRESH_MS (15 * 60 * 1000)
 
-typedef struct { const char *name; double lat, lon; } city_t;
+/* The place list, shown in sections (a heading where .section changes). The
+ * first entry is the default. Nova Scotia coordinates: GeoNames (as served by
+ * Open-Meteo's geocoding API), cross-checked against Wikipedia. Add yours. */
+static const char *const SECTIONS[] = { "Nova Scotia, Canada", "Other cities" };
+typedef struct { int section; const char *name; double lat, lon; } city_t;
 static const city_t CITIES[] = {
-    { "Berlin", 52.52, 13.41 },
-    { "London", 51.51, -0.13 },
-    { "Paris", 48.85, 2.35 },
-    { "Zurich", 47.37, 8.55 },
-    { "New York", 40.71, -74.01 },
-    { "San Francisco", 37.77, -122.42 },
-    { "Tokyo", 35.68, 139.69 },
-    { "Sydney", -33.87, 151.21 },
+    { 0, "Halifax, NS", 44.6488, -63.5752 },
+    { 0, "Dartmouth, NS", 44.6713, -63.5772 },
+    { 0, "Sydney, NS", 46.1351, -60.1831 },
+    { 0, "Truro, NS", 45.3669, -63.2654 },
+    { 0, "New Glasgow, NS", 45.5834, -62.6486 },
+    { 0, "Yarmouth, NS", 43.8335, -66.1156 },
+    { 0, "Kentville, NS", 45.0771, -64.4961 },
+    { 0, "Bridgewater, NS", 44.3786, -64.5188 },
+    { 0, "Amherst, NS", 45.8335, -64.1987 },
+    { 0, "Antigonish, NS", 45.6169, -61.9986 },
+    { 0, "Lunenburg, NS", 44.3785, -64.3166 },
+    { 0, "Wolfville, NS", 45.0835, -64.3655 },
+    { 0, "Digby, NS", 44.6219, -65.7586 },
+    { 1, "Berlin", 52.52, 13.41 },
+    { 1, "London, UK", 51.51, -0.13 },
+    { 1, "Paris", 48.85, 2.35 },
+    { 1, "Zurich", 47.37, 8.55 },
+    { 1, "New York", 40.71, -74.01 },
+    { 1, "San Francisco", 37.77, -122.42 },
+    { 1, "Tokyo", 35.68, 139.69 },
+    { 1, "Sydney, Australia", -33.87, 151.21 },
 };
 #define NCITIES ((int)(sizeof(CITIES) / sizeof(CITIES[0])))
-#define CUSTOM NCITIES          /* last dropdown entry: "Custom: type lat/lon" */
+#define CUSTOM NCITIES          /* last list entry: "Custom: type lat/lon" */
+
+/* Older versions saved the list position ("city" in NVS) of this list. */
+static const char *const OLD_CITIES[] = {
+    "Berlin", "London, UK", "Paris", "Zurich", "New York", "San Francisco", "Tokyo", "Sydney, Australia",
+};
+#define OLD_CUSTOM 8
 
 /* What we keep from one forecast (filled by the task, shown by show()). */
 typedef struct {
@@ -57,10 +82,10 @@ typedef struct {
 } forecast_t;
 
 static struct {
-    lv_obj_t *screen, *dd, *status, *cur_icon, *cur_temp, *cur_desc, *cur_more;
+    lv_obj_t *screen, *pick_btn, *pick_lbl, *pick_box, *pick_item[NCITIES + 1], *status, *cur_icon, *cur_temp, *cur_desc, *cur_more;
     lv_obj_t *day_row[DAYS], *day_icon[DAYS], *day_name[DAYS], *day_temp[DAYS], *day_desc[DAYS];
     lv_obj_t *custom_box, *ta_lat, *ta_lon, *kb, *wifi_box;
-    int city;                  /* dropdown index */
+    int city;                  /* index in CITIES, or CUSTOM */
     double lat, lon;           /* chosen location */
     char place[32];
     TaskHandle_t task;
@@ -306,14 +331,16 @@ static void weather_task(void *arg)
         }
         tab5_lock(-1);
         double lat = s.lat, lon = s.lon;
+        char place[sizeof(s.place)];
+        snprintf(place, sizeof(place), "%s", s.place);
         if (!s.stop) {
             lv_label_set_text_fmt(s.status, "Fetching the forecast for %s...", s.place);
         }
         tab5_unlock();
 
         fetch(&s.fc, lat, lon);
-        ESP_LOGI(TAG, "forecast %.2f,%.2f: %s temp %.1f code %d", lat, lon, s.fc.ok ? "ok" : s.fc.error,
-                 s.fc.temp, s.fc.code);
+        ESP_LOGI(TAG, "forecast %s (%.4f,%.4f): %s temp %.1f code %d", place, lat, lon,
+                 s.fc.ok ? "ok" : s.fc.error, s.fc.temp, s.fc.code);
 
         tab5_lock(-1);
         if (!s.stop) {
@@ -336,14 +363,27 @@ static void refresh_now(void)
 
 /* ---- location choice, saved in NVS ----------------------------------------------- */
 
+static int find_city(const char *name)
+{
+    for (int i = 0; i < NCITIES; i++) {
+        if (strcmp(CITIES[i].name, name) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* Saved as the place's name ("place", or "custom") plus its coordinates
+ * ("latlon"), so adding places to the list never changes a saved choice. */
 static void save_location(void)
 {
     nvs_handle_t h;
     if (nvs_open("weather", NVS_READWRITE, &h) == ESP_OK) {
         char buf[48];
-        nvs_set_i32(h, "city", s.city);
+        nvs_set_str(h, "place", s.city < NCITIES ? CITIES[s.city].name : "custom");
         snprintf(buf, sizeof(buf), "%.4f,%.4f", s.lat, s.lon);
         nvs_set_str(h, "latlon", buf);
+        nvs_erase_key(h, "city");             /* the old format, see load_location() */
         nvs_commit(h);
         nvs_close(h);
     }
@@ -351,35 +391,65 @@ static void save_location(void)
 
 static void load_location(void)
 {
-    s.city = 0;
-    s.lat = CITIES[0].lat;
-    s.lon = CITIES[0].lon;
+    s.city = 0;                               /* default: the first place, Halifax, NS */
     nvs_handle_t h;
     if (nvs_open("weather", NVS_READONLY, &h) == ESP_OK) {
-        int32_t c = 0;
-        char buf[48];
-        size_t n = sizeof(buf);
-        if (nvs_get_i32(h, "city", &c) == ESP_OK && c >= 0 && c <= CUSTOM) {
-            s.city = c;
-        }
-        if (s.city == CUSTOM && nvs_get_str(h, "latlon", buf, &n) == ESP_OK) {
-            sscanf(buf, "%lf,%lf", &s.lat, &s.lon);
-        } else if (s.city < NCITIES) {
-            s.lat = CITIES[s.city].lat;
-            s.lon = CITIES[s.city].lon;
+        char name[48], buf[48];
+        size_t n = sizeof(name), m = sizeof(buf);
+        int32_t c = -1;
+        double lat, lon;
+        bool have_latlon = nvs_get_str(h, "latlon", buf, &m) == ESP_OK && sscanf(buf, "%lf,%lf", &lat, &lon) == 2;
+        if (nvs_get_str(h, "place", name, &n) == ESP_OK) {
+            int i = find_city(name);
+            if (i >= 0) {
+                s.city = i;
+            } else if (have_latlon) {         /* "custom", or a place no longer in the list */
+                s.city = CUSTOM;
+                s.lat = lat;
+                s.lon = lon;
+            }
+        } else if (nvs_get_i32(h, "city", &c) == ESP_OK) {   /* saved by an older version */
+            if (c >= 0 && c < OLD_CUSTOM && find_city(OLD_CITIES[c]) >= 0) {
+                s.city = find_city(OLD_CITIES[c]);
+            } else if (c == OLD_CUSTOM && have_latlon) {
+                s.city = CUSTOM;
+                s.lat = lat;
+                s.lon = lon;
+            }
         }
         nvs_close(h);
     }
     if (s.city < NCITIES) {
+        s.lat = CITIES[s.city].lat;
+        s.lon = CITIES[s.city].lon;
         snprintf(s.place, sizeof(s.place), "%s", CITIES[s.city].name);
     } else {
         snprintf(s.place, sizeof(s.place), "%.2f, %.2f", s.lat, s.lon);
     }
 }
 
-static void city_changed(lv_event_t *e)
+/* Show the current place on the picker button and tick it in the list. */
+static void update_picker(void)
 {
-    int i = lv_dropdown_get_selected(s.dd);
+    lv_label_set_text_fmt(s.pick_lbl, "%s", s.place);
+    for (int i = 0; i <= NCITIES; i++) {
+        lv_obj_set_state(s.pick_item[i], LV_STATE_CHECKED, i == s.city);
+    }
+}
+
+static void set_city(int i)
+{
+    s.city = i;
+    s.lat = CITIES[i].lat;
+    s.lon = CITIES[i].lon;
+    snprintf(s.place, sizeof(s.place), "%s", CITIES[i].name);
+    save_location();
+}
+
+static void place_chosen(lv_event_t *e)
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    lv_obj_add_flag(s.pick_box, LV_OBJ_FLAG_HIDDEN);
     if (i == CUSTOM) {
         lv_obj_remove_flag(s.custom_box, LV_OBJ_FLAG_HIDDEN);
         lv_textarea_set_text(s.ta_lat, "");
@@ -387,12 +457,33 @@ static void city_changed(lv_event_t *e)
         lv_keyboard_set_textarea(s.kb, s.ta_lat);
         return;
     }
-    s.city = i;
-    s.lat = CITIES[i].lat;
-    s.lon = CITIES[i].lon;
-    snprintf(s.place, sizeof(s.place), "%s", CITIES[i].name);
-    save_location();
+    set_city(i);
+    update_picker();
     refresh_now();
+}
+
+static void close_wifi_box(void)
+{
+    if (s.wifi_box) {
+        lv_obj_delete(s.wifi_box);
+        s.wifi_box = NULL;
+        refresh_now();
+    }
+}
+
+/* The place button (top left) opens / closes the scrolling place list. */
+static void pick_clicked(lv_event_t *e)
+{
+    if (!lv_obj_has_flag(s.pick_box, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_add_flag(s.pick_box, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    close_wifi_box();
+    lv_obj_add_flag(s.custom_box, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(s.pick_box, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s.pick_box);
+    lv_obj_scroll_to_y(s.pick_box, 0, LV_ANIM_OFF);
+    lv_obj_scroll_to_view(s.pick_item[s.city], LV_ANIM_OFF);
 }
 
 static void custom_ok(lv_event_t *e)
@@ -409,13 +500,13 @@ static void custom_ok(lv_event_t *e)
     snprintf(s.place, sizeof(s.place), "%.2f, %.2f", lat, lon);
     save_location();
     lv_obj_add_flag(s.custom_box, LV_OBJ_FLAG_HIDDEN);
+    update_picker();
     refresh_now();
 }
 
 static void custom_cancel(lv_event_t *e)
 {
     lv_obj_add_flag(s.custom_box, LV_OBJ_FLAG_HIDDEN);
-    lv_dropdown_set_selected(s.dd, s.city);
 }
 
 static void ta_focused(lv_event_t *e)
@@ -428,11 +519,10 @@ static void refresh_clicked(lv_event_t *e) { refresh_now(); }
 static void wifi_clicked(lv_event_t *e)
 {
     if (s.wifi_box) {
-        lv_obj_delete(s.wifi_box);
-        s.wifi_box = NULL;
-        refresh_now();
+        close_wifi_box();
         return;
     }
+    lv_obj_add_flag(s.pick_box, LV_OBJ_FLAG_HIDDEN);
     s.wifi_box = lv_obj_create(s.screen);
     lv_obj_set_size(s.wifi_box, lv_pct(100), lv_obj_get_height(s.screen) - 110);
     lv_obj_align(s.wifi_box, LV_ALIGN_BOTTOM_MID, 0, 0);
@@ -480,18 +570,17 @@ static void weather_start(lv_obj_t *screen)
     lv_obj_update_layout(screen);
     int H = lv_obj_get_height(screen);
 
-    /* top row: city list, Refresh, Wi-Fi */
-    s.dd = lv_dropdown_create(screen);
-    lv_obj_set_size(s.dd, 360, 70);
-    lv_obj_align(s.dd, LV_ALIGN_TOP_LEFT, 20, 20);
-    lv_dropdown_clear_options(s.dd);
-    for (int i = 0; i < NCITIES; i++) {
-        lv_dropdown_add_option(s.dd, CITIES[i].name, LV_DROPDOWN_POS_LAST);
-    }
-    lv_dropdown_add_option(s.dd, "Custom: type lat/lon", LV_DROPDOWN_POS_LAST);
-    lv_dropdown_set_selected(s.dd, s.city);
-    lv_obj_set_style_max_height(lv_dropdown_get_list(s.dd), 520, 0);   /* show all entries, no scrolling */
-    lv_obj_add_event_cb(s.dd, city_changed, LV_EVENT_VALUE_CHANGED, NULL);
+    /* top row: place button (opens the place list), Refresh, Wi-Fi */
+    s.pick_btn = button(screen, "", pick_clicked);
+    lv_obj_set_width(s.pick_btn, 360);
+    lv_obj_align(s.pick_btn, LV_ALIGN_TOP_LEFT, 20, 20);
+    s.pick_lbl = lv_obj_get_child(s.pick_btn, 0);
+    lv_label_set_long_mode(s.pick_lbl, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(s.pick_lbl, 270);
+    lv_obj_align(s.pick_lbl, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_t *arrow = lv_label_create(s.pick_btn);
+    lv_label_set_text(arrow, LV_SYMBOL_DOWN);
+    lv_obj_align(arrow, LV_ALIGN_RIGHT_MID, 0, 0);
     lv_obj_t *b = button(screen, LV_SYMBOL_REFRESH " Refresh", refresh_clicked);
     lv_obj_set_width(b, 190);
     lv_obj_align(b, LV_ALIGN_TOP_LEFT, 396, 20);
@@ -575,6 +664,38 @@ static void weather_start(lv_obj_t *screen)
     lv_keyboard_set_textarea(s.kb, s.ta_lat);
     lv_obj_add_flag(s.custom_box, LV_OBJ_FLAG_HIDDEN);
 
+    /* hidden place list: a heading per section, one button per place; it scrolls */
+    s.pick_box = lv_list_create(screen);
+    lv_obj_set_size(s.pick_box, lv_pct(100), H - 110);
+    lv_obj_align(s.pick_box, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_set_style_bg_color(s.pick_box, lv_color_hex(0x10171f), 0);
+    lv_obj_set_style_border_width(s.pick_box, 0, 0);
+    lv_obj_set_style_radius(s.pick_box, 0, 0);
+    for (int i = 0; i <= NCITIES; i++) {
+        if (i == NCITIES || i == 0 || CITIES[i].section != CITIES[i - 1].section) {
+            l = lv_list_add_text(s.pick_box, i == NCITIES ? "Anywhere else" : SECTIONS[CITIES[i].section]);
+            lv_obj_set_style_text_font(l, &lv_font_montserrat_28, 0);
+            lv_obj_set_style_text_color(l, lv_color_hex(0x7cc4ff), 0);
+            lv_obj_set_style_bg_color(l, lv_color_hex(0x10171f), 0);
+            lv_obj_set_style_pad_top(l, 24, 0);
+            lv_obj_set_style_pad_bottom(l, 10, 0);
+        }
+        b = lv_list_add_button(s.pick_box, i == NCITIES ? LV_SYMBOL_EDIT : LV_SYMBOL_GPS,
+                               i == NCITIES ? "Custom: type lat/lon" : CITIES[i].name);
+        s.pick_item[i] = b;
+        lv_obj_set_style_min_height(b, 76, 0);
+        lv_obj_set_flex_align(b, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);   /* text mid-row */
+        lv_obj_set_style_text_font(b, &lv_font_montserrat_28, 0);
+        lv_obj_set_style_bg_color(b, lv_color_hex(0x1c2733), 0);
+        lv_obj_set_style_text_color(b, lv_color_hex(0xe6edf3), 0);
+        lv_obj_set_style_bg_color(b, lv_color_hex(0x2f6fb0), LV_STATE_CHECKED);   /* the current place */
+        lv_obj_set_style_bg_color(b, lv_color_hex(0x3a4a5c), LV_STATE_PRESSED);
+        lv_obj_set_style_text_color(b, lv_color_hex(0xffffff), LV_STATE_CHECKED);
+        lv_obj_add_event_cb(b, place_chosen, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    }
+    lv_obj_add_flag(s.pick_box, LV_OBJ_FLAG_HIDDEN);
+    update_picker();
+
     s.done = xSemaphoreCreateBinary();
     if (xTaskCreatePinnedToCoreWithCaps(weather_task, "weather", 8192, NULL, 4, &s.task, tskNO_AFFINITY,
                                         MALLOC_CAP_SPIRAM) != pdPASS) {
@@ -606,12 +727,45 @@ static void cmd_weather(const char *args)
         s.lon = lon;
         snprintf(s.place, sizeof(s.place), "%.2f, %.2f", lat, lon);
         save_location();
-        if (s.dd && s.task) {
-            lv_dropdown_set_selected(s.dd, CUSTOM);   /* demo is open: show it in the list */
+        if (s.task) {
+            update_picker();                      /* demo is open: show it on screen */
         }
         tab5_unlock();
         refresh_now();
         tab5_remote_reply("location %.4f %.4f (saved), refreshing", lat, lon);
+    } else if (strcmp(args, "places") == 0) {
+        for (int i = 0; i < NCITIES; i++) {
+            tab5_remote_reply("%s | %s | %.4f %.4f", SECTIONS[CITIES[i].section], CITIES[i].name, CITIES[i].lat,
+                              CITIES[i].lon);
+        }
+    } else if (strncmp(args, "place ", 6) == 0) {
+        char want[48];
+        snprintf(want, sizeof(want), "%s", args + 6);
+        char *w = want;
+        size_t n = strlen(w);
+        if (n >= 2 && w[0] == '"' && w[n - 1] == '"') {   /* tools/tab5.py quotes words with spaces */
+            w[n - 1] = 0;
+            w++;
+        }
+        int found = -1;
+        for (int i = 0; i < NCITIES && found < 0; i++) {
+            if (*w && strncasecmp(CITIES[i].name, w, strlen(w)) == 0) {
+                found = i;                        /* first match wins: "sydney" is Sydney, NS */
+            }
+        }
+        if (found < 0) {
+            tab5_remote_reply("error no place starting with '%s' (see: weather places)", w);
+            return;
+        }
+        tab5_lock(-1);
+        set_city(found);
+        if (s.task) {
+            update_picker();
+        }
+        tab5_unlock();
+        refresh_now();
+        tab5_remote_reply("place %s (%.4f, %.4f) (saved), refreshing", CITIES[found].name, CITIES[found].lat,
+                          CITIES[found].lon);
     } else if (strncmp(args, "refresh", 7) == 0) {
         refresh_now();
         tab5_remote_reply("refreshing");
@@ -629,7 +783,8 @@ static void cmd_weather(const char *args)
 
 __attribute__((constructor)) static void weather_register_cmd(void)
 {
-    tab5_remote_add_command("weather", "weather [LAT LON | refresh]: show / set location", cmd_weather);
+    tab5_remote_add_command("weather", "weather [LAT LON | place NAME | places | refresh]: show / set location",
+                            cmd_weather);
 }
 
 TAB5_DEMO(weather,

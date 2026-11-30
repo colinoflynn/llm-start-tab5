@@ -20,7 +20,7 @@ you send there can be seen by that operator, and for the test services marked
 
 | Demo | What is sent | Where (default) | Notes / change it |
 |---|---|---|---|
-| Weather | the place's latitude/longitude (default Berlin) | `api.open-meteo.com` (HTTPS) | free, no key; every 15 min while open. `weather LAT LON` |
+| Weather | the place's latitude/longitude (default Halifax, Nova Scotia) | `api.open-meteo.com` (HTTPS) | free, no key; every 15 min while open. `weather LAT LON` |
 | Status Board | requests for each tile's URL | `www.githubstatus.com`, `api.open-meteo.com`, `connectivitycheck.gstatic.com` (HTTP) | tiles are set in `demos/status_board/default_config.json` or your own config |
 | Status Board | **webhook**: a small JSON (`"from": "tab5 <id>"`, tile title, value) when the GitHub tile changes colour | `httpbin.org/post` (*public test service*, it echoes the request back) | remove the `"webhook"` block in the config |
 | Status Board | **MQTT**: the board's uptime every 30 s on topic `tab5-starter/<id>/uptime`; listens on `tab5-starter/<id>/message` | `test.mosquitto.org:1883`, unencrypted (*public*: anyone can read and write these topics) | `<id>` is derived from the board's MAC address. Set your own broker in the config |
