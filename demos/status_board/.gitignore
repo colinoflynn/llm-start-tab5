@@ -1,0 +1,2 @@
+# Your own board configurations may contain tokens: keep them out of git.
+*.local.json

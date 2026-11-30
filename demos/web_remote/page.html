@@ -1,0 +1,54 @@
+<!doctype html>
+<!-- The web page the Tab5 serves (web_remote demo). Plain HTML + a little
+     JavaScript that calls the board's JSON API: GET /api/state, POST /api/message,
+     POST /api/press. Edit it freely; it is compiled into the firmware. -->
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tab5 remote</title>
+<style>
+ body{font-family:system-ui,sans-serif;background:#111a22;color:#e8eef3;margin:0;padding:16px;max-width:560px}
+ h1{font-size:22px;margin:4px 0 16px} .card{background:#1c2733;border-radius:12px;padding:14px;margin-bottom:14px}
+ label{display:block;font-size:14px;color:#9fb0c0;margin-bottom:6px}
+ input[type=text]{width:100%;box-sizing:border-box;font-size:18px;padding:8px;border-radius:8px;border:0}
+ input[type=color]{width:64px;height:44px;border:0;background:none;vertical-align:middle}
+ button{font-size:18px;padding:10px 18px;border:0;border-radius:8px;background:#2196f3;color:#fff;margin:6px 6px 0 0}
+ button.big{font-size:24px;padding:18px 28px;background:#ff9800}
+ table{width:100%;font-size:17px} td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+ code{font-size:12px;color:#9fb0c0;word-break:break-all;white-space:pre-wrap}
+</style></head><body>
+<h1>Tab5 remote</h1>
+<div class="card">
+ <label>Text on the Tab5 screen</label>
+ <input type="text" id="text" maxlength="120" placeholder="Hello from my phone">
+ <label style="margin-top:10px">Screen colour <input type="color" id="color" value="#1c2733"></label>
+ <button onclick="send()">Send to the Tab5</button>
+</div>
+<div class="card">
+ <button class="big" onclick="press()">Press the Tab5's button</button>
+ <div id="presses" style="margin-top:8px;color:#9fb0c0"></div>
+</div>
+<div class="card"><label>Live from the Tab5 (every second)</label><table id="live"></table></div>
+<div class="card"><label>Same thing from a script</label>
+ <code id="curl"></code></div>
+<script>
+const $ = id => document.getElementById(id);
+$('curl').textContent = `curl http://${location.host}/api/state\n` +
+  `curl -X POST http://${location.host}/api/message -d '{"text":"Hi","color":"#008060"}'`;
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method: 'POST', body: JSON.stringify(body)});
+  return r.json();
+}
+function send() { api('/api/message', {text: $('text').value, color: $('color').value}).then(show); }
+function press() { api('/api/press', {}).then(show); }
+function show(s) {
+  const rows = [['Uptime', fmtTime(s.uptime_s)], ['Free internal RAM', (s.free_internal/1024).toFixed(0) + ' KB'],
+    ['Free PSRAM', (s.free_psram/1048576).toFixed(1) + ' MB'], ['Wi-Fi signal', s.rssi + ' dBm']];
+  for (const [k, v] of Object.entries(s.sensors || {})) rows.push([k, typeof v === 'number' ? v.toFixed(2) : v]);
+  $('live').innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+  $('presses').textContent = `Pressed from the web: ${s.web_presses}, on the tablet: ${s.tablet_presses}`;
+}
+function fmtTime(t) { const h = Math.floor(t/3600), m = Math.floor(t/60)%60; return `${h} h ${m} min ${t%60} s`; }
+async function poll() { try { show(await api('/api/state')); } catch (e) {} setTimeout(poll, 1000); }
+api('/api/state').then(s => { $('text').value = s.text; $('color').value = s.color; });
+poll();
+</script></body></html>

@@ -1,0 +1,36 @@
+{
+  "comment": "Copy to my_board.local.json (ignored by git), fill in OWNER/REPO/workflow file and a token, then: python push_config.py <tab5-ip> my_board.local.json",
+  "mqtt": { "broker": "mqtt://test.mosquitto.org:1883" },
+  "tiles": [
+    {
+      "title": "CI main",
+      "type": "json",
+      "url": "https://api.github.com/repos/OWNER/REPO/actions/workflows/ci.yml/runs?branch=main&per_page=1",
+      "headers": { "Authorization": "Bearer github_pat_PUT_YOUR_TOKEN_HERE", "Accept": "application/vnd.github+json" },
+      "path": "workflow_runs[0].conclusion",
+      "every": 120,
+      "rules": [
+        { "eq": "success", "color": "green", "text": "passing" },
+        { "eq": "null", "color": "yellow", "text": "running" },
+        { "color": "red", "text": "{value}" }
+      ],
+      "webhook": {
+        "url": "https://api.github.com/repos/OWNER/REPO/actions/workflows/ci.yml/dispatches",
+        "headers": { "Authorization": "Bearer github_pat_PUT_YOUR_TOKEN_HERE", "Accept": "application/vnd.github+json" },
+        "body": { "ref": "main" }
+      }
+    },
+    {
+      "title": "My API health",
+      "type": "http",
+      "url": "https://example.com/health",
+      "every": 60,
+      "rules": [ { "eq": 200, "color": "green", "text": "up" }, { "color": "red", "text": "HTTP {value}" } ]
+    },
+    {
+      "title": "Uptime",
+      "type": "board",
+      "field": "uptime"
+    }
+  ]
+}

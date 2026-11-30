@@ -1,0 +1,97 @@
+{
+  "comment": "Built-in status board. Copy this file, change it, and send it to the board (see README.md).",
+  "mqtt": {
+    "broker": "mqtt://test.mosquitto.org:1883",
+    "heartbeat_topic": "tab5-starter/{id}/uptime",
+    "heartbeat_every": 30
+  },
+  "tiles": [
+    {
+      "title": "GitHub",
+      "type": "json",
+      "url": "https://www.githubstatus.com/api/v2/status.json",
+      "path": "status.indicator",
+      "every": 300,
+      "rules": [
+        { "eq": "none", "color": "green", "text": "All good" },
+        { "eq": "minor", "color": "yellow", "text": "Minor issue" },
+        { "color": "red", "text": "{value}" }
+      ],
+      "webhook": {
+        "url": "https://httpbin.org/post",
+        "body": { "from": "tab5 {id}", "tile": "{title}", "value": "{value}" }
+      }
+    },
+    {
+      "title": "Berlin now",
+      "type": "json",
+      "url": "https://api.open-meteo.com/v1/forecast?latitude=52.52&longitude=13.41&current=temperature_2m",
+      "path": "current.temperature_2m",
+      "unit": " °C",
+      "every": 900,
+      "rules": [
+        { "lt": 0, "color": "blue" },
+        { "lt": 25, "color": "green" },
+        { "color": "orange" }
+      ]
+    },
+    {
+      "title": "Internet",
+      "type": "http",
+      "url": "http://connectivitycheck.gstatic.com/generate_204",
+      "every": 60,
+      "rules": [
+        { "eq": 204, "color": "green", "text": "online" },
+        { "color": "red", "text": "HTTP {value}" }
+      ]
+    },
+    {
+      "title": "Uptime",
+      "type": "board",
+      "field": "uptime",
+      "every": 5
+    },
+    {
+      "title": "Free RAM",
+      "type": "board",
+      "field": "free_internal_kb",
+      "unit": " KB",
+      "every": 5,
+      "rules": [
+        { "lt": 30, "color": "red" },
+        { "lt": 60, "color": "yellow" },
+        { "color": "green" }
+      ]
+    },
+    {
+      "title": "Wi-Fi signal",
+      "type": "board",
+      "field": "rssi",
+      "unit": " dBm",
+      "every": 10,
+      "rules": [
+        { "ge": -65, "color": "green" },
+        { "ge": -78, "color": "yellow" },
+        { "color": "red" }
+      ]
+    },
+    {
+      "title": "MQTT heartbeat",
+      "type": "mqtt",
+      "topic": "tab5-starter/{id}/uptime",
+      "unit": " s",
+      "stale": 90,
+      "rules": [ { "color": "green" } ]
+    },
+    {
+      "title": "MQTT message",
+      "type": "mqtt",
+      "topic": "tab5-starter/{id}/message",
+      "rules": [
+        { "contains": "fail", "color": "red" },
+        { "contains": "ok", "color": "green" },
+        { "color": "blue" }
+      ]
+    }
+  ]
+}

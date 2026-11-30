@@ -1,0 +1,3 @@
+# TLS (HTTPS) buffers in PSRAM instead of scarce internal RAM. Harmless for
+# every other demo (only slightly slower handshakes); same line in each network demo.
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
