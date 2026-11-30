@@ -1,0 +1,89 @@
+# Builds the tour for both ESP32-P4 chip families and packages flashable images.
+#
+#   - Every run (manual "Run workflow" or a pushed tag): the release zip is kept
+#     as a workflow artifact for 30 days (Actions tab -> the run -> Artifacts).
+#   - A pushed tag like v1.0: the zip and the single images are also attached to
+#     a GitHub Release with that name (created if it does not exist).
+#
+# Uses Espressif's official ESP-IDF Docker image (espressif/idf on Docker Hub),
+# the same ESP-IDF version as setup/setup.sh.
+# STATUS: written from the documentation, NOT YET RUN on GitHub. Check the first run.
+
+name: Release images
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write   # needed to create the release
+
+jobs:
+  build:
+    name: Build tour (chip ${{ matrix.rev }})
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.5.6
+    strategy:
+      matrix:
+        rev: [v1, v3]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: bash
+        run: |
+          git config --global --add safe.directory '*'
+          . "$IDF_PATH/export.sh"
+          idf.py -C tour -B build-${{ matrix.rev }} -DTAB5_CHIP_REV=${{ matrix.rev }} build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.rev }}
+          if-no-files-found: error
+          path: |
+            build-${{ matrix.rev }}/flash_args
+            build-${{ matrix.rev }}/*.bin
+            build-${{ matrix.rev }}/bootloader/bootloader.bin
+            build-${{ matrix.rev }}/partition_table/partition-table.bin
+            build-${{ matrix.rev }}/sdkconfig
+            build-${{ matrix.rev }}/config/sdkconfig.json
+            build-${{ matrix.rev }}/project_description.json
+
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.5.6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # for "git describe" in the version label
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-v1
+          path: out/v1
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-v3
+          path: out/v3
+      - name: Package
+        shell: bash
+        run: |
+          git config --global --add safe.directory '*'
+          . "$IDF_PATH/export.sh"
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then VER="${GITHUB_REF_NAME}"; else VER="$(date +%Y%m%d)-$(git rev-parse --short HEAD)"; fi
+          python prebuilt/package.py --v1 out/v1 --v3 out/v3 --version "$VER" --out release \
+            --repo-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          ls -l release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tab5-tour-release
+          path: release/
+          retention-days: 30
+      - name: Attach to GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/*.zip
+            release/*.bin
+            release/SHA256SUMS
+            release/flash.py

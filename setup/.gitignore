@@ -1,0 +1,4 @@
+# Written by setup/setup.sh / setup.ps1 on this computer only
+local.env
+.python-shim/
+*.log
