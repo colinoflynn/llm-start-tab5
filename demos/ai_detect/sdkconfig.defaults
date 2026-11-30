@@ -1,0 +1,19 @@
+# ai_detect: build options (they apply to the tour too; all harmless for other demos).
+# esp-dl is C++ and uses exceptions.
+CONFIG_COMPILER_CXX_EXCEPTIONS=y
+# Models are compiled into the firmware (no extra partition needed).
+CONFIG_PEDESTRIAN_DETECT_MODEL_IN_FLASH_RODATA=y
+CONFIG_HUMAN_FACE_DETECT_MODEL_IN_FLASH_RODATA=y
+CONFIG_CAT_DETECT_MODEL_IN_FLASH_RODATA=y
+# Face: pack only the ESPDet-Pico face model. The component's default (MSR+MNP)
+# found no faces at all on the Tab5 in tests, so it is left out (saves 191 KB).
+CONFIG_FLASH_ESPDET_PICO_224_224_FACE=y
+# CONFIG_FLASH_HUMAN_FACE_DETECT_MSRMNP_S8_V1 is not set
+# Camera driver options, copied from common/tab5_camera/sdkconfig.camera:
+CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y
+CONFIG_CAMERA_SC202CS=y
+CONFIG_CAMERA_SC202CS_MIPI_RAW8_1280X720_30FPS=y
+CONFIG_CAMERA_SC202CS_MIPI_RAW8_1600X1200_30FPS=y
+CONFIG_CAMERA_SC202CS_MIPI_RAW10_1600X900_30FPS=y
+# Webhook over HTTPS: TLS buffers in PSRAM (internal RAM is short with the camera on).
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y

@@ -1,0 +1,8 @@
+## On-device neural networks from Espressif (ESP Component Registry, MIT licence).
+## Versions pinned: these exact ones were measured on the Tab5.
+dependencies:
+  idf: ">=5.5"
+  espressif/esp-dl: "==3.3.15"
+  espressif/pedestrian_detect: "==0.3.3"
+  espressif/human_face_detect: "==0.5.2"
+  espressif/cat_detect: "==0.3.1"

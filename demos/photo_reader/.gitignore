@@ -1,0 +1,4 @@
+# Your API key lives here: never commit it
+photo_reader_secrets.h
+# The local helper keeps the last photo it received here
+helper/last_photo.jpg

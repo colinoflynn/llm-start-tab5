@@ -1,0 +1,10 @@
+# Camera build options. Copy these lines into the sdkconfig.defaults of every
+# demo that uses tab5_camera (then delete the build folder / idf.py fullclean).
+# They are harmless for demos that do not use the camera.
+CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y
+CONFIG_CAMERA_SC202CS=y
+CONFIG_CAMERA_SC202CS_MIPI_RAW8_1280X720_30FPS=y
+CONFIG_CAMERA_SC202CS_MIPI_RAW8_1600X1200_30FPS=y
+CONFIG_CAMERA_SC202CS_MIPI_RAW10_1600X900_30FPS=y
+# ISP control task stack (16 KB) in PSRAM instead of scarce internal RAM
+CONFIG_ISP_PIPELINE_CONTROLLER_TASK_STACK_USE_PSRAM=y

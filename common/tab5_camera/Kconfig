@@ -1,0 +1,20 @@
+menu "Tab5 camera helper"
+
+    config TAB5_CAMERA_ROTATION
+        int "Preview rotation (degrees counter-clockwise: 0, 90, 180, 270)"
+        default 270
+        help
+            How the live preview turns the camera picture to show it upright on
+            the portrait screen. 270 is the BSP's value (BSP_CAMERA_ROTATION).
+            Can also be changed at run time: tab5_camera_set_orientation() or
+            `python tools/camera.py orient 270 0 0 --save`.
+
+    config TAB5_CAMERA_MIRROR_X
+        bool "Mirror the preview left-right (selfie mirror)"
+        default n
+
+    config TAB5_CAMERA_MIRROR_Y
+        bool "Mirror the preview top-bottom"
+        default n
+
+endmenu

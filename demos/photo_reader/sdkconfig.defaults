@@ -1,0 +1,11 @@
+# Photo Reader: TLS (HTTPS) buffers in PSRAM instead of scarce internal RAM.
+# An HTTPS connection needs ~40 KB of buffers; with this they no longer come out
+# of the ~150 KB internal RAM. Harmless for other demos (slightly slower TLS).
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+
+# Camera driver options, copied from common/tab5_camera/sdkconfig.camera.
+CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y
+CONFIG_CAMERA_SC202CS=y
+CONFIG_CAMERA_SC202CS_MIPI_RAW8_1280X720_30FPS=y
+CONFIG_CAMERA_SC202CS_MIPI_RAW8_1600X1200_30FPS=y
+CONFIG_CAMERA_SC202CS_MIPI_RAW10_1600X900_30FPS=y
