@@ -301,6 +301,56 @@ static void cmd_back(const char *args)
     tab5_remote_reply("back");
 }
 
+/* "texts": every visible label of the current screen, one per line (tests use
+ * it to catch error messages on screen, e.g. "Camera did not start"). */
+#define TEXTS_MAX 64
+#define TEXT_LEN 200
+
+static int collect_texts(lv_obj_t *obj, char (*out)[TEXT_LEN], int n)
+{
+    if (!obj || n >= TEXTS_MAX || lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) {
+        return n;
+    }
+    if (lv_obj_check_type(obj, &lv_label_class)) {
+        const char *t = lv_label_get_text(obj);
+        if (t && *t) {
+            int k = 0;
+            for (; *t && k < TEXT_LEN - 1; t++) {
+                out[n][k++] = (*t == '\n' || *t == '\r') ? '|' : *t;
+            }
+            out[n][k] = 0;
+            n++;
+        }
+    }
+    uint32_t cnt = lv_obj_get_child_count(obj);
+    for (uint32_t i = 0; i < cnt && n < TEXTS_MAX; i++) {
+        n = collect_texts(lv_obj_get_child(obj, i), out, n);
+    }
+    return n;
+}
+
+static void cmd_texts(const char *args)
+{
+    char (*t)[TEXT_LEN] = heap_caps_malloc(TEXTS_MAX * TEXT_LEN, MALLOC_CAP_SPIRAM);
+    if (!t) {
+        tab5_remote_reply("error out of memory");
+        return;
+    }
+    if (!tab5_lock(2000)) {
+        free(t);
+        tab5_remote_reply("error display busy");
+        return;
+    }
+    int n = collect_texts(lv_screen_active(), t, 0);
+    n = collect_texts(lv_layer_top(), t, n);
+    tab5_unlock();
+    for (int i = 0; i < n; i++) {
+        tab5_remote_reply("text %s", t[i]);
+    }
+    tab5_remote_reply("texts %d", n);
+    free(t);
+}
+
 static void cmd_help(const char *args)
 {
     for (int i = 0; i < s_ncmds; i++) {
@@ -393,6 +443,7 @@ void tab5_remote_start(void)
     tab5_remote_add_command("demos", "list demos", cmd_demos);
     tab5_remote_add_command("launch", "NAME open a demo", cmd_launch);
     tab5_remote_add_command("back", "stop the demo, back to the menu", cmd_back);
+    tab5_remote_add_command("texts", "visible text labels of the current screen", cmd_texts);
     xTaskCreatePinnedToCore(remote_task, "tab5_remote", 6144, NULL, 2, NULL, 0);
     ESP_LOGI(TAG, "remote control ready on USB serial (send \"@t5 help\")");
 #endif

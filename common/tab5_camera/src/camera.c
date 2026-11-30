@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <errno.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/time.h>
@@ -31,6 +32,7 @@
 #include "esp_video_init.h"
 #include "esp_video_device.h"
 #include "esp_video_ioctl.h"
+#include "esp_video_isp_ioctl.h"
 #include "bsp/esp-bsp.h"
 #include "sdkconfig.h"
 #include "tab5_camera.h"
@@ -88,7 +90,21 @@ static struct {
     int rot;
     bool mx, my;
     bool orient_loaded;
+    /* diagnostics (cam status) */
+    uint32_t starts, start_fails;
+    const char *last_step;      /* which call failed last (start or stop), NULL: none */
+    esp_err_t last_err;
+    int last_errno;
 } S = { .fd = -1 };
+
+/* Remember and log which driver call failed (shown by `cam status`). */
+static void note_fail(const char *step, esp_err_t err)
+{
+    S.last_step = step;
+    S.last_err = err;
+    S.last_errno = errno;
+    ESP_LOGE(TAG, "%s failed (errno %d): %s", step, errno, esp_err_to_name(err));
+}
 
 static void ensure_mux(void)
 {
@@ -388,12 +404,13 @@ static esp_err_t select_mode(tab5_cam_mode_t mode)
     if (best < 0) {
         ESP_LOGE(TAG, "sensor mode %dx%d not available (enable it in sdkconfig, see the camera section of the repo sdkconfig.defaults)",
                  k_modes[mode].w, k_modes[mode].h);
+        note_fail("VIDIOC_ENUM_SENSOR_FMT", ESP_ERR_NOT_SUPPORTED);
         return ESP_ERR_NOT_SUPPORTED;
     }
     struct v4l2_sensor_format_enum e = { .index = best };
     ioctl(S.fd, VIDIOC_ENUM_SENSOR_FMT, &e);
     if (ioctl(S.fd, VIDIOC_S_SENSOR_FMT, &e.format) != 0) {
-        ESP_LOGE(TAG, "VIDIOC_S_SENSOR_FMT failed");
+        note_fail("VIDIOC_S_SENSOR_FMT", ESP_FAIL);
         return ESP_FAIL;
     }
     ESP_LOGI(TAG, "sensor mode %d: %s", best, e.format.name ? e.format.name : "?");
@@ -406,8 +423,8 @@ static void stream_close(void)
         return;
     }
     int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-    if (S.streaming) {
-        ioctl(S.fd, VIDIOC_STREAMOFF, &type);
+    if (S.streaming && ioctl(S.fd, VIDIOC_STREAMOFF, &type) != 0) {
+        note_fail("VIDIOC_STREAMOFF", ESP_FAIL);
     }
     LOCK();
     S.streaming = false;
@@ -418,11 +435,44 @@ static void stream_close(void)
         }
     }
     struct v4l2_requestbuffers req = { .count = 0, .type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .memory = V4L2_MEMORY_MMAP };
-    ioctl(S.fd, VIDIOC_REQBUFS, &req);
-    close(S.fd);
+    if (ioctl(S.fd, VIDIOC_REQBUFS, &req) != 0) {
+        note_fail("VIDIOC_REQBUFS 0", ESP_FAIL);
+    }
+    if (close(S.fd) != 0) {
+        note_fail("close", ESP_FAIL);
+    }
     S.fd = -1;
     memset(S.v4l2, 0, sizeof(S.v4l2));
     S.nbuf = 0;
+}
+
+/*
+ * Forget the white balance the auto-white-balance (IPA) left in the ISP from
+ * the previous stream. Why: on ESP32-P4 below v3.0 the ISP has no separate
+ * white-balance gain stage, so esp_video multiplies the red/blue gains into
+ * the colour matrix (CCM). In a dim or strongly tinted scene the IPA asks for a
+ * blue gain so high that one CCM entry goes past the hardware limit of 4.0
+ * ("ISP_CCM: Matrix[2][2] value 6.2 is out of range"). While streaming that
+ * only logs an error, but the gain stays stored, and the NEXT VIDIOC_STREAMON
+ * re-applies it, fails, and the camera does not start again until a reboot
+ * (demos: "Camera did not start (ESP_FAIL)" / "Camera not found").
+ * Switching the stored white balance off before STREAMON makes the stream
+ * start with a neutral matrix; the IPA sets fresh gains within a few frames.
+ */
+static void isp_wb_reset(void)
+{
+    int fd = open(ESP_VIDEO_ISP1_DEVICE_NAME, O_RDWR);
+    if (fd < 0) {
+        ESP_LOGW(TAG, "white balance reset: open %s failed (errno %d)", ESP_VIDEO_ISP1_DEVICE_NAME, errno);
+        return;
+    }
+    esp_video_isp_wb_t wb = { .enable = false, .red_gain = 1.0f, .blue_gain = 1.0f };
+    struct v4l2_ext_control c = { .id = V4L2_CID_USER_ESP_ISP_WB, .size = sizeof(wb), .p_u8 = (uint8_t *)&wb };
+    struct v4l2_ext_controls cs = { .ctrl_class = V4L2_CTRL_CLASS_USER, .count = 1, .controls = &c };
+    if (ioctl(fd, VIDIOC_S_EXT_CTRLS, &cs) != 0) {
+        ESP_LOGW(TAG, "white balance reset failed (errno %d)", errno);
+    }
+    close(fd);
 }
 
 static esp_err_t stream_open(const tab5_camera_config_t *cfg)
@@ -430,14 +480,14 @@ static esp_err_t stream_open(const tab5_camera_config_t *cfg)
     if (!S.video_inited) {
         esp_err_t e = bsp_camera_start(NULL);   /* I2C, camera power, esp_video_init(): once per boot */
         if (e != ESP_OK) {
-            ESP_LOGE(TAG, "camera init failed: %s", esp_err_to_name(e));
+            note_fail("bsp_camera_start", e);
             return ESP_ERR_NOT_FOUND;
         }
         S.video_inited = true;
     }
     S.fd = open(BSP_CAMERA_DEVICE, O_RDONLY);
     if (S.fd < 0) {
-        ESP_LOGE(TAG, "open %s failed: no camera sensor detected", BSP_CAMERA_DEVICE);
+        note_fail("open camera device", ESP_ERR_NOT_FOUND);
         return ESP_ERR_NOT_FOUND;
     }
     esp_err_t err = select_mode(cfg->mode);
@@ -451,7 +501,7 @@ static esp_err_t stream_open(const tab5_camera_config_t *cfg)
     f.fmt.pix.pixelformat = V4L2_PIX_FMT_RGB565;
     if (ioctl(S.fd, VIDIOC_S_FMT, &f) != 0) {
         err = ESP_FAIL;
-        ESP_LOGE(TAG, "VIDIOC_S_FMT RGB565 failed");
+        note_fail("VIDIOC_S_FMT RGB565", err);
         goto fail;
     }
     ioctl(S.fd, VIDIOC_G_FMT, &f);
@@ -467,7 +517,7 @@ static esp_err_t stream_open(const tab5_camera_config_t *cfg)
     struct v4l2_requestbuffers req = { .count = n, .type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .memory = V4L2_MEMORY_MMAP };
     if (ioctl(S.fd, VIDIOC_REQBUFS, &req) != 0) {
         err = ESP_ERR_NO_MEM;
-        ESP_LOGE(TAG, "VIDIOC_REQBUFS %d failed (PSRAM full?)", n);
+        note_fail("VIDIOC_REQBUFS (PSRAM full?)", err);
         goto fail;
     }
     S.nbuf = n;
@@ -475,19 +525,28 @@ static esp_err_t stream_open(const tab5_camera_config_t *cfg)
         struct v4l2_buffer b = { .type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .memory = V4L2_MEMORY_MMAP, .index = i };
         if (ioctl(S.fd, VIDIOC_QUERYBUF, &b) != 0) {
             err = ESP_FAIL;
+            note_fail("VIDIOC_QUERYBUF", err);
             goto fail;
         }
         S.v4l2[i] = (slot_t) { .v4l2_idx = i, .len = b.length };
         S.v4l2[i].buf = mmap(NULL, b.length, PROT_READ | PROT_WRITE, MAP_SHARED, S.fd, b.m.offset);
-        if (!S.v4l2[i].buf || ioctl(S.fd, VIDIOC_QBUF, &b) != 0) {
+        if (!S.v4l2[i].buf || S.v4l2[i].buf == MAP_FAILED) {
+            S.v4l2[i].buf = NULL;
             err = ESP_FAIL;
+            note_fail("mmap", err);
+            goto fail;
+        }
+        if (ioctl(S.fd, VIDIOC_QBUF, &b) != 0) {
+            err = ESP_FAIL;
+            note_fail("VIDIOC_QBUF", err);
             goto fail;
         }
     }
     int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    isp_wb_reset();   /* see above: else a stored out-of-range white balance blocks STREAMON */
     if (ioctl(S.fd, VIDIOC_STREAMON, &type) != 0) {
         err = ESP_FAIL;
-        ESP_LOGE(TAG, "VIDIOC_STREAMON failed");
+        note_fail("VIDIOC_STREAMON", err);
         goto fail;
     }
     S.streaming = true;
@@ -519,11 +578,17 @@ esp_err_t tab5_camera_start(const tab5_camera_config_t *cfg_in)
     LOCK();
     orient_load();
     UNLOCK();
+    S.starts++;
+    int64_t t_open = esp_timer_get_time();
     esp_err_t err = stream_open(&cfg);
     if (err != ESP_OK) {
+        S.start_fails++;
+        ESP_LOGE(TAG, "camera start #%lu failed: %s", (unsigned long)S.starts, esp_err_to_name(err));
         xSemaphoreGive(S.life);
         return err;
     }
+    ESP_LOGI(TAG, "camera start #%lu ok (%d ms)", (unsigned long)S.starts,
+             (int)((esp_timer_get_time() - t_open) / 1000));
     LOCK();
     S.latest = NULL;
     S.stream_t0 = S.fps_t0 = esp_timer_get_time();
@@ -666,6 +731,10 @@ void tab5_camera_get_status(tab5_camera_status_t *st)
     st->mean_luma = S.mean_luma;
     st->injected = S.inj_src != NULL;
     st->frames = S.frames;
+    st->starts = S.starts;
+    st->start_fails = S.start_fails;
+    st->last_error_step = S.last_step;
+    st->last_error = S.last_err;
     UNLOCK();
     st->settled = tab5_camera_settled();
     st->preview_fps = cam_preview_best_fps();

@@ -104,6 +104,9 @@ typedef struct {
     bool settled;
     uint32_t frames;              /* delivered since start */
     float preview_fps;            /* the most active preview's frame rate, 0 if none */
+    uint32_t starts, start_fails; /* stream starts since boot, and how many failed */
+    const char *last_error_step;  /* driver call that failed last (start or stop), NULL = none */
+    esp_err_t last_error;
 } tab5_camera_status_t;
 void tab5_camera_get_status(tab5_camera_status_t *st);
 

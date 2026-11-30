@@ -6,6 +6,7 @@
     python tools/tab5.py demos       # demo names
     python tools/tab5.py launch wifi_clock
     python tools/tab5.py back
+    python tools/tab5.py texts       # text labels on screen now (spot error messages)
     python tools/tab5.py wifi status
     python tools/tab5.py wifi set "My network" "my password"   # saved on the Tab5
 

@@ -59,6 +59,8 @@ python tools/tab5.py tz "CET-1CEST,M3.5.0,M10.5.0/3"           # time zone (POSI
 python tools/files.py ls /storage | get PATH | put LOCAL /storage/x | rm PATH
 python tools/camera.py inject pic.jpg | real | grab -o seen.jpg | orient [ROT MX MY --save]
 python tools/selftest.py [--passes 3 --full] [--only a,b]  # run every demo, drive it, report what broke (~5 min/pass)
+                                                    # + camera re-open check (~3 min); --camera-cycle-only for just that
+python tools/tab5.py texts                          # visible text labels of the current screen (error messages)
 python prebuilt/flash.py [-p PORT]                  # flash a release image, keeps saved Wi-Fi
 setup/setup.sh                                       # (re)install ESP-IDF; safe to re-run
 ```
@@ -76,7 +78,8 @@ tty.), Windows `COM5`. Never `idf.py monitor` from an agent (interactive): use t
    (upright, colours, text not cut off). Drive it: taps at coordinates from the screenshot,
    the demo's remote commands (its README, "Testing without touching the board").
 4. Open/close it 5 times: `tools/tab5.py info` `heap_internal`/`heap_dma`/`heap_psram` stay flat.
-5. Before handing over: `python tools/selftest.py` (all demos, ~5 min); look at `selftest-out/*.png`.
+5. Before handing over: `python tools/selftest.py` (all demos, ~8 min); look at `selftest-out/*.png`.
+   It fails (exit 1) on error text on screen and on camera demos that get no real frames.
 6. Tell the user what you checked and what needs a human (`docs/hands-on-checklist.md`).
 
 Injection (test without a person): `camera.py inject` (camera sees a picture,
@@ -189,6 +192,14 @@ Injection (test without a person): `camera.py inject` (camera sees a picture,
   engine lock first); `tab5_camera_ppa` now raises the caller to the camera's priority meanwhile.
 - `camera.py inject` pictures are stretched to 720x1280: use portrait 9:16 images.
 - Orientation default 270 deg, not yet checked against a real scene: `camera.py orient ... --save`.
+- Test the camera with the REAL sensor too, and re-open it from another camera demo: injected
+  pictures hide sensor/ISP problems. Field bug in v1.0: on P4 < v3.0 the auto white balance can
+  ask for a gain that pushes the ISP colour matrix past 4.0 (`ISP_CCM: Matrix[2][2] value 6.2 is
+  out of range`, dim or tinted scene); esp_video kept it and the NEXT `VIDIOC_STREAMON` failed
+  until reboot. tab5_camera resets the stored white balance before every stream start. The
+  `ISP_CCM ... out of range` / `ISP: failed to set white balance` lines while streaming remain
+  (harmless: the ISP keeps the last valid colours). `cam status` shows `starts N failed M`
+  and `last_error` (the driver call that failed).
 - Photo save: ~190 ms JPEG encode + ~1.2 s write to internal flash.
 
 **Audio**

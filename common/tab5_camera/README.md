@@ -135,6 +135,12 @@ taken as "what the screen should show" and turned back into sensor orientation;
 `--raw` takes it as a sensor frame (e.g. one saved with `grab --raw`).
 Baseline JPEG only (Pillow converts others automatically on the PC).
 
+An injected picture replaces only what the camera users see: the sensor, the ISP
+and auto exposure / white balance still run on the real scene. So also test with
+the real sensor (`camera.py real`), and open the camera again from another camera
+demo: `tools/selftest.py --camera-cycle-only` does both and checks that frames
+arrive (`cam status` lines `frames`, `starts N failed M`, `last_error`).
+
 Remote command behind it: `cam status | inject SIZE [upright|raw] | real |
 grab [upright|raw] [Q] | orient [ROT MX MY [save]] | orient reset | start [MODE] | stop`.
 

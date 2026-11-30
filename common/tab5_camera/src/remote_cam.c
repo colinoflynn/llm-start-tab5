@@ -69,6 +69,9 @@ static void do_status(void)
     tab5_remote_reply("settled %d", st.settled);
     tab5_remote_reply("injected %d", st.injected);
     tab5_remote_reply("frames %lu", (unsigned long)st.frames);
+    tab5_remote_reply("starts %lu failed %lu", (unsigned long)st.starts, (unsigned long)st.start_fails);
+    tab5_remote_reply("last_error %s %s", st.last_error_step ? st.last_error_step : "-",
+                      st.last_error_step ? esp_err_to_name(st.last_error) : "-");
     tab5_remote_reply("orientation %d %d %d", rot, mx, my);
 }
 

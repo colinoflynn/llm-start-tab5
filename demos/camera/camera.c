@@ -73,6 +73,7 @@ static struct {
     TaskHandle_t task;
     SemaphoreHandle_t done;
     bool cam;
+    bool cam_failed;            /* the camera did not start: keep saying so */
     int mode;
     volatile effect_t fx;
     shot_t shots[N_SHOTS];       /* [0] = newest */
@@ -298,6 +299,7 @@ static void switch_mode(int mode)
         e = tab5_camera_start(&c);
     }
     s.cam = e == ESP_OK;
+    s.cam_failed = !s.cam;
     tab5_camera_status_t st;
     tab5_camera_get_status(&st);
     if (st.users > 1) {
@@ -446,6 +448,8 @@ static void tick(lv_timer_t *t)
                           st.injected ? "  TEST PICTURE" : "");
     if (esp_timer_get_time() < s.msg_until) {
         lv_label_set_text(s.info, s.msg);
+    } else if (s.cam_failed) {
+        lv_label_set_text(s.info, "Camera not found");
     } else {
         lv_label_set_text(s.info, s.dir ? "" : "No storage: photos stay in memory");
     }

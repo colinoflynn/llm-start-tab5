@@ -6,6 +6,7 @@
     python tools/selftest.py --passes 3 --full  # three full rounds (~15 min)
     python tools/selftest.py --only camera,weather
     python tools/selftest.py --json report.json
+    python tools/selftest.py --camera-cycle-only   # only the camera re-open check (~3 min)
 
 For each demo: open it, take a screenshot, drive it a little (remote commands,
 taps on its buttons, injected camera pictures / sounds / sensor values, see
@@ -18,8 +19,15 @@ does not restart the board (except when a demo crashes it). Wi-Fi demos need a
 saved network (`tools/tab5.py wifi set ...`); without one they are run anyway
 and their network steps are reported as warnings.
 
+After the rounds comes the camera re-open check: the camera demos are opened
+one after the other in an order that goes from every camera demo straight to
+every other one (and to itself), with the REAL sensor (no injected pictures).
+Each time the camera must deliver new frames (`cam status` frame counter) and
+the screen must show no error text (`texts`: "Camera did not start", ...).
+
 LOOK at the screenshots afterwards: the script checks that things respond, not
-that they look right. Exit code: 0 all fine, 1 a crash / reset / hang, 2 warnings.
+that they look right. Exit code: 0 all fine, 1 a crash / reset / hang / camera
+failure / error text on screen, 2 warnings.
 """
 import argparse
 import json
@@ -85,6 +93,11 @@ ACTIONS = {
                  ("sleep", 4), ("shot", "bench")],
 }
 
+# Demos that use the camera, and texts that mean "something is broken" on screen.
+CAMERA_DEMOS = ["camera", "code_scanner", "ai_detect", "motion_alarm", "photo_reader"]
+SCREEN_ERRORS = re.compile(r"[Cc]amera did not start|[Cc]amera not found|[Nn]o camera found|"
+                           r"did not start \(|[Ff]ailed to start")
+
 BAD = re.compile(r"Guru Meditation|abort\(\) was called|assert failed|Backtrace:|rst:0x|"
                  r"task_wdt|Task watchdog|stack overflow|Failed to allocate|[Nn]ot enough memory|"
                  r"out of memory|alloc(ation)? failed|esp-aes: Failed")
@@ -111,6 +124,16 @@ class Run:
     def info(self):
         d = {}
         for l in self.cmd("info", 20):
+            k, _, v = l.partition(" ")
+            d[k] = v
+        return d
+
+    def texts(self):
+        return [l[5:] for l in self.cmd("texts", 20) if l.startswith("text ")]
+
+    def cam_status(self):
+        d = {}
+        for l in self.cmd("cam status", 20):
             k, _, v = l.partition(" ")
             d[k] = v
         return d
@@ -146,6 +169,33 @@ class Run:
             raise IOError("cam inject not confirmed: %r" % lines)
 
 
+def check_screen(r, name, res):
+    """Fail on error text on screen (a hard failure, not a warning)."""
+    bad = [t for t in r.texts() if SCREEN_ERRORS.search(t)]
+    if bad:
+        res.setdefault("failures", []).append("error text on screen: " + " | ".join(bad)[:200])
+
+
+def check_camera(r, name, res):
+    """A camera demo is open: the real sensor must be delivering frames."""
+    a = r.cam_status()
+    r.wait(1.2)
+    b = r.cam_status()
+    fa = int(a.get("frames", "0") or 0)
+    fb = int(b.get("frames", "0") or 0)
+    res["cam_frames"] = [fa, fb]
+    why = []
+    if b.get("running") != "1":
+        why.append("camera not running")
+    if b.get("injected") not in ("0", None):
+        why.append("a test picture is injected (expected the real sensor)")
+    if fb <= fa or fb == 0:
+        why.append("no new frames (frames %d -> %d)" % (fa, fb))
+    if why:
+        res.setdefault("failures", []).append("camera: %s; %s, last_error %s" % (
+            ", ".join(why), b.get("starts", "?"), b.get("last_error", "?")))
+
+
 def run_demo(r, name, steps, full, res):
     r.cur = name
     res.setdefault("warnings", [])
@@ -155,6 +205,9 @@ def run_demo(r, name, steps, full, res):
         res["warnings"].append("launch: " + " ".join(lines))
         return
     r.wait(3)
+    check_screen(r, name, res)
+    if name in CAMERA_DEMOS:
+        check_camera(r, name, res)
     heap = []
     i = r.info()
     if i.get("demo") != name:
@@ -209,6 +262,59 @@ def run_demo(r, name, steps, full, res):
     res["uptime_ms"] = int(after.get("uptime_ms", "0"))
 
 
+def camera_order(names):
+    """Open order in which every ordered pair (a, b) of camera demos, a == b
+    included, follows each other once: an Euler circuit (Hierholzer)."""
+    if not names:
+        return []
+    edges = {a: [b for b in reversed(names)] for a in names}
+    stack, out = [names[0]], []
+    while stack:
+        v = stack[-1]
+        if edges[v]:
+            stack.append(edges[v].pop())
+        else:
+            out.append(stack.pop())
+    return out[::-1]
+
+
+def camera_cycle(r, names):
+    """Re-open the camera demos in every order with the real sensor."""
+    cams = [n for n in CAMERA_DEMOS if n in names]
+    order = camera_order(cams)
+    results = []
+    if not order:
+        return results
+    r.cur = "camera-cycle"
+    r.cmd("cam real")
+    before = r.info()
+    print("\nCamera re-open check: %d openings, %d transitions, real sensor" % (len(order), len(order) - 1))
+    prev = None
+    for i, n in enumerate(order):
+        r.cur = n
+        res = {"demo": n, "after": prev}
+        lines = r.cmd("launch " + n)
+        if any(l.startswith("error") for l in lines):
+            res.setdefault("failures", []).append("launch: " + " ".join(lines))
+        else:
+            r.wait(2.5)
+            check_screen(r, n, res)
+            check_camera(r, n, res)
+        r.cmd("back")
+        r.wait(1)
+        fails = res.get("failures", [])
+        print("%s %2d %-13s -> %-13s frames %s" % ("ok  " if not fails else "FAIL", i + 1, prev or "(menu)", n,
+                                                   res.get("cam_frames", "-")))
+        for f in fails:
+            print("       - " + f)
+        results.append(res)
+        prev = n
+    after = r.info()
+    print("Menu internal free before/after the check: %s / %s KB" % (
+        int(before.get("heap_internal", "0")) // 1024, int(after.get("heap_internal", "0")) // 1024))
+    return results
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-p", "--port")
@@ -217,6 +323,8 @@ def main():
     ap.add_argument("--only", help="comma-separated demo names")
     ap.add_argument("--out", default="selftest-out", help="folder for screenshots (default selftest-out/)")
     ap.add_argument("--json", help="also write the report as JSON to this file")
+    ap.add_argument("--no-camera-cycle", action="store_true", help="skip the camera re-open check")
+    ap.add_argument("--camera-cycle-only", action="store_true", help="only the camera re-open check")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     r = Run(a.port, a.out)
@@ -234,7 +342,7 @@ def main():
     report = {"start": start, "passes": []}
     hung = False
     last_up = int(start.get("uptime_ms", "0"))
-    for p in range(a.passes):
+    for p in range(0 if a.camera_cycle_only else a.passes):
         results = {}
         for n in names:
             res = results[n] = {}
@@ -249,15 +357,17 @@ def main():
                 res.setdefault("warnings", []).append("THE BOARD RESTARTED (uptime went back)")
                 hung = True
             last_up = up or last_up
-            mark = "ok  " if not res.get("warnings") else "WARN"
+            mark = "FAIL" if res.get("failures") else "ok  " if not res.get("warnings") else "WARN"
             print("%s pass %d %-15s internal %4s KB  dma %4s KB  (sampled)  low since boot %4s KB  "
                   "after back: %4s / %4s KB  %5ss" % (
                       mark, p + 1, n, res.get("internal_min_kb", "?"), res.get("dma_min_kb", "?"),
                       res.get("low_since_boot_kb", "?"), res.get("internal_after_kb", "?"),
                       res.get("dma_after_kb", "?"), res.get("seconds", "?")))
-            for w in res.get("warnings", []):
+            for w in res.get("failures", []) + res.get("warnings", []):
                 print("       - " + w)
         report["passes"].append(results)
+    if not a.no_camera_cycle:
+        report["camera_cycle"] = camera_cycle(r, names)
     end = r.info()
     report["end"] = end
     report["log_problems"] = r.events
@@ -282,7 +392,11 @@ def main():
         with open(a.json, "w") as f:
             json.dump(report, f, indent=1)
     warn = any(res.get("warnings") for ps in report["passes"] for res in ps.values())
-    sys.exit(1 if (hung or r.events) else 2 if warn else 0)
+    failed = [res for ps in report["passes"] for res in ps.values() if res.get("failures")]
+    failed += [res for res in report.get("camera_cycle", []) if res.get("failures")]
+    if failed:
+        print("\nFAILED: %d demo opening(s) showed an error or got no camera frames (see FAIL above)" % len(failed))
+    sys.exit(1 if (hung or r.events or failed) else 2 if warn else 0)
 
 
 if __name__ == "__main__":
