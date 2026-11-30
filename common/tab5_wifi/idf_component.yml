@@ -1,0 +1,5 @@
+## The Tab5's Wi-Fi chip (ESP32-C6) is reached through esp_wifi_remote + esp_hosted.
+dependencies:
+  idf: ">=5.5"
+  espressif/esp_wifi_remote: "1.6.5"
+  espressif/esp_hosted: "3.0.10"

@@ -1,0 +1,26 @@
+menu "Tab5 starter"
+
+    config TAB5_DRAW_BUF_LINES
+        int "LVGL draw buffer height (lines)"
+        default 50
+        range 10 320
+        help
+            LVGL draws into two buffers of 720 x this many pixels in internal RAM,
+            which are then copied (by the DMA2D engine) into the frame buffer in PSRAM.
+            Bigger is a bit faster for full-screen redraws but uses more internal RAM
+            (50 lines = 2 x 72 KB). Internal RAM is scarce (about 450 KB, shared with
+            Wi-Fi), so raise it only if you need to.
+
+    config TAB5_BACKLIGHT_DEFAULT
+        int "Backlight brightness at boot (percent)"
+        default 80
+        range 5 100
+
+    config TAB5_REMOTE_ENABLE
+        bool "USB remote control (screenshot / touch injection tools)"
+        default y
+        help
+            Answers tools/screenshot.py, tools/touch.py and tools/tab5.py over the
+            USB serial port. Costs ~10 KB RAM and one idle task.
+
+endmenu

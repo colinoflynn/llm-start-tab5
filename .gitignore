@@ -1,0 +1,19 @@
+# Build output (each project builds into its own build/ folder)
+build/
+build-*/
+managed_components/
+dependencies.lock
+sdkconfig
+sdkconfig.old
+
+# Local, never committed: Wi-Fi password, machine-specific build options
+wifi_secrets.h
+sdkconfig.local
+
+# Tools
+__pycache__/
+*.pyc
+shots/
+.vscode/
+.idea/
+.DS_Store

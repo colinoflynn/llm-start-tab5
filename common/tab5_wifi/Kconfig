@@ -1,0 +1,8 @@
+menu "Tab5 Wi-Fi"
+    config TAB5_WIFI_AUTOCONNECT
+        bool "Connect at boot when credentials are known"
+        default y
+        help
+            Starts Wi-Fi in the background right after boot (only in firmware
+            that includes a demo using tab5_wifi), so demos find it connected.
+endmenu
