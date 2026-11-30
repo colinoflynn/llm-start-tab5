@@ -307,17 +307,26 @@ static slot_t *build_inj_slot(const uint16_t *src, int sw, int sh, int w, int h)
 
 /* ---- capture task ----------------------------------------------------------------- */
 
-static int sample_luma(const uint16_t *px, int w, int h)
+/* Mean brightness; with rgb != NULL also the mean R G B (0..255, for awb.c's grey world). */
+static int sample_luma(const uint16_t *px, int w, int h, float rgb[3])
 {
-    uint32_t sum = 0, n = 0;
+    uint32_t sum = 0, n = 0, sr = 0, sg = 0, sb = 0;
     for (int y = 4; y < h; y += 16) {
         const uint16_t *row = px + (size_t)y * w;
         for (int x = 4; x < w; x += 16) {
             uint16_t p = row[x];
             uint32_t r = (p >> 8) & 0xF8, g = (p >> 3) & 0xFC, b = (p << 3) & 0xF8;
             sum += (r * 77 + g * 150 + b * 29) >> 8;
+            sr += r;
+            sg += g;
+            sb += b;
             n++;
         }
+    }
+    if (rgb && n) {
+        rgb[0] = (float)sr / n;
+        rgb[1] = (float)sg / n;
+        rgb[2] = (float)sb / n;
     }
     return n ? (int)(sum / n) : 0;
 }
@@ -353,12 +362,14 @@ static void capture_task(void *arg)
             UNLOCK();
             ioctl(S.fd, VIDIOC_QBUF, &b);
             LOCK();
-            S.mean_luma = sample_luma(inj->buf, S.w, S.h);
+            S.mean_luma = sample_luma(inj->buf, S.w, S.h, NULL);
             publish(inj, now, true);
         } else {
             UNLOCK();
             esp_cache_msync(s->buf, cam_align_up(s->len), ESP_CACHE_MSYNC_FLAG_DIR_M2C);
-            int luma = sample_luma(s->buf, S.w, S.h);
+            float rgb[3];
+            int luma = sample_luma(s->buf, S.w, S.h, rgb);
+            cam_awb_feed_frame(rgb[0], rgb[1], rgb[2]);   /* real sensor frames only */
             LOCK();
             S.mean_luma = luma;
             publish(s, now, false);
@@ -554,6 +565,7 @@ static esp_err_t stream_open(const tab5_camera_config_t *cfg)
     if (!ccm.fit_on) {
         isp_wb_reset();   /* see above: else a stored out-of-range white balance blocks STREAMON */
     }
+    cam_awb_stream_start();
     if (ioctl(S.fd, VIDIOC_STREAMON, &type) != 0) {
         err = ESP_FAIL;
         note_fail("VIDIOC_STREAMON", err);

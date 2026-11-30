@@ -59,15 +59,40 @@ esp_err_t cam_isp_wb_ccm(float *red_gain, float *blue_gain, bool *wb_on, float c
 /* What the IPA (auto exposure / white balance) saw and answered last (ccm_fit.c). */
 typedef struct {
     uint32_t runs;              /* IPA runs (one per statistics frame) */
-    uint32_t gain_updates;      /* runs that set new white-balance gains */
-    uint32_t awb_counted;       /* white patches the AWB statistics found (IPA needs >= 1200) */
+    uint32_t gain_updates;      /* runs that sent new white-balance gains to the ISP */
+    uint32_t awb_counted;       /* white patches the AWB statistics found */
     float awb_rg, awb_bg;       /* raw R/G and B/G of those patches (before any gain) */
     float awb_g;                /* their mean raw green level */
-    float red_gain, blue_gain;  /* last gains the IPA set */
+    float ipa_red_gain, ipa_blue_gain;  /* last gains the IPA itself asked for */
+    float red_gain, blue_gain;  /* last gains sent to the ISP (ours or the IPA's) */
     uint32_t exposure_us;       /* last exposure the IPA set */
     float sensor_gain;          /* last sensor gain the IPA set */
 } cam_ipa_seen_t;
 void cam_ipa_get_seen(cam_ipa_seen_t *out);
-/* Test mode: white-balance gains straight from the AWB white patches (`cam awb patch`). */
-void cam_awb_set_patch(bool on);
-bool cam_awb_get_patch(void);
+
+/* Our white balance and colour matrix (awb.c). */
+typedef struct {
+    bool have_patches;          /* this run has AWB statistics */
+    uint32_t counted;
+    float raw_rg, raw_bg;
+    float sensor_gain;
+} cam_awb_in_t;
+/* Called with the IPA's answer; may replace gains / matrix and their flags. */
+void cam_awb_apply(const cam_awb_in_t *in, uint32_t *flags, float *red_gain, float *blue_gain,
+                   float ccm[3][3], bool init);
+/* Processed-frame means (0..255) from the capture task, for the grey-world fallback. */
+void cam_awb_feed_frame(float r, float g, float b);
+typedef struct {
+    bool own_awb, own_ccm;
+    const char *source;         /* patch | grey | hold | default | ipa */
+    float conf;                 /* 0..1 weight of the last patch estimate */
+    float red_gain, blue_gain;  /* our current (smoothed) gains */
+    float good_red, good_blue;  /* last gains from enough white patches */
+    float target_red, target_blue;
+    float sat;                  /* colour matrix saturation of our matrix (0 = grey world only) */
+    uint32_t sends, ccm_sends;
+    int64_t stream_t0_us, settled_us;   /* when our gains last settled (within 2 %) after a start */
+} cam_awb_state_t;
+void cam_awb_get(cam_awb_state_t *out);
+void cam_awb_set_mode(int own_awb, int own_ccm);   /* -1 = unchanged */
+void cam_awb_stream_start(void);

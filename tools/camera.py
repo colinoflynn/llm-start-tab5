@@ -14,7 +14,9 @@
     python tools/camera.py stats [reset]           # colour check: centre R G B, white balance, colour matrix
     python tools/camera.py ccm [off | fit [PCT]]   # colour matrix fitting (P4 < v3.0) off / on, for comparisons
     python tools/camera.py light 255 255 255 [PCT] # whole screen one colour (a light for tests) | light off
-    python tools/camera.py awb [ipa | patch]       # test: white balance from the IPA, or from the white patches' raw colour
+    python tools/camera.py awb [own | ipa]         # white balance: ours (default on P4 < v3) or Espressif's
+    python tools/camera.py matrix [own | ipa]      # colour matrix: ours (moderate) or Espressif's
+    python tools/camera.py wb                      # one line: gains, source, centre R G B (for polling)
 
 Injection: the picture replaces the sensor's frames for EVERY camera user (the
 preview, motion detection, barcode reading, ...) until `real` (or a reboot).
@@ -179,9 +181,13 @@ def main():
     p = sp.add_parser("ccm", help="colour matrix fitting: off (driver default) | fit [MIN_BRIGHTNESS_PCT]")
     p.add_argument("args", nargs="*")
     p.set_defaults(fn=simple("ccm"))
-    p = sp.add_parser("awb", help="test: white balance from the IPA (ipa, normal) or straight from the white patches (patch)")
+    p = sp.add_parser("awb", help="white balance: own (default on P4 < v3) | ipa (Espressif's)")
     p.add_argument("args", nargs="*")
     p.set_defaults(fn=simple("awb"))
+    p = sp.add_parser("matrix", help="colour matrix: own (moderate, default on P4 < v3) | ipa (Espressif's)")
+    p.add_argument("args", nargs="*")
+    p.set_defaults(fn=simple("matrix"))
+    sp.add_parser("wb", help="one line: white-balance gains, source, centre R G B").set_defaults(fn=simple("wb"))
     p = sp.add_parser("light", help="whole screen one colour: R G B [BACKLIGHT_PCT] | off")
     p.add_argument("args", nargs="*")
     p.set_defaults(fn=simple("light"))

@@ -212,24 +212,34 @@ void cam_ccm_reset_counts(void)
     taskEXIT_CRITICAL(&s_mux);
 }
 
-/* ---- what the auto white balance sees (for `cam stats`) -----------------------
- * esp_video's call of the IPA (esp_ipa_pipeline_process) also goes through here
- * (-Wl,--wrap, CMakeLists.txt). We only copy a few numbers: the AWB white-patch
- * statistics (count and raw R:G:B of the patches, measured before the colour
- * matrix) and the gains / exposure the IPA answers with. Nothing is changed. */
+/* ---- the IPA call -------------------------------------------------------------
+ * esp_video's calls of the IPA (esp_ipa_pipeline_init / _process) also come here
+ * (-Wl,--wrap, CMakeLists.txt). We note what the IPA saw and asked for (for
+ * `cam stats`), then awb.c may replace its white-balance gains and colour matrix
+ * with ours (the default on P4 < v3.0, see awb.c), then we note what goes on. */
 #include "esp_ipa.h"
 
 esp_err_t __real_esp_ipa_pipeline_process(esp_ipa_pipeline_handle_t h, const esp_ipa_stats_t *stats,
                                           const esp_ipa_sensor_t *sensor, esp_ipa_metadata_t *md);
+esp_err_t __real_esp_ipa_pipeline_init(esp_ipa_pipeline_handle_t h, const esp_ipa_sensor_t *sensor,
+                                       esp_ipa_metadata_t *md);
 
 static cam_ipa_seen_t s_ipa;
-static bool s_awb_patch;            /* test mode: gains straight from the white patches */
-static float s_patch_r = 1.0f, s_patch_b = 1.0f;
 
-esp_err_t __wrap_esp_ipa_pipeline_process(esp_ipa_pipeline_handle_t h, const esp_ipa_stats_t *stats,
-                                          const esp_ipa_sensor_t *sensor, esp_ipa_metadata_t *md)
+static void note_md(const esp_ipa_metadata_t *md)
 {
-    esp_err_t err = __real_esp_ipa_pipeline_process(h, stats, sensor, md);
+    if (md->flags & IPA_METADATA_FLAGS_RG) {
+        s_ipa.red_gain = md->red_gain;
+        s_ipa.gain_updates++;
+    }
+    if (md->flags & IPA_METADATA_FLAGS_BG) {
+        s_ipa.blue_gain = md->blue_gain;
+    }
+}
+
+static void after_ipa(const esp_ipa_stats_t *stats, esp_ipa_metadata_t *md, bool init)
+{
+    cam_awb_in_t in = { 0 };
     taskENTER_CRITICAL(&s_mux);
     s_ipa.runs++;
     if (stats && (stats->flags & IPA_STATS_FLAGS_AWB)) {
@@ -238,37 +248,50 @@ esp_err_t __wrap_esp_ipa_pipeline_process(esp_ipa_pipeline_handle_t h, const esp
         s_ipa.awb_rg = a->sum_g ? (float)a->sum_r / a->sum_g : 0;
         s_ipa.awb_bg = a->sum_g ? (float)a->sum_b / a->sum_g : 0;
         s_ipa.awb_g = a->counted ? (float)a->sum_g / a->counted : 0;
+        in.have_patches = true;
     }
-    if (md && s_awb_patch && stats && (stats->flags & IPA_STATS_FLAGS_AWB) && s_ipa.awb_counted >= 1200 &&
-            s_ipa.awb_rg > 0.05f && s_ipa.awb_bg > 0.05f) {
-        /* Test mode (`cam awb patch`): white balance = inverse of the white patches' raw
-         * colour, instead of the IPA's estimate (which it moves onto the black-body
-         * curve). Shows whether the rest of the chain (colour matrix + fitting) turns
-         * that surface neutral. Smoothed, gains kept in 1..3.5. */
-        float r = fminf(3.5f, fmaxf(1.0f, 1.0f / s_ipa.awb_rg));
-        float b = fminf(3.5f, fmaxf(1.0f, 1.0f / s_ipa.awb_bg));
-        s_patch_r += 0.2f * (r - s_patch_r);
-        s_patch_b += 0.2f * (b - s_patch_b);
-        md->red_gain = s_patch_r;
-        md->blue_gain = s_patch_b;
-        md->flags |= IPA_METADATA_FLAGS_RG | IPA_METADATA_FLAGS_BG;
+    if (md->flags & IPA_METADATA_FLAGS_RG) {
+        s_ipa.ipa_red_gain = md->red_gain;
     }
-    if (md) {
-        if (md->flags & IPA_METADATA_FLAGS_RG) {
-            s_ipa.red_gain = md->red_gain;
-            s_ipa.gain_updates++;
-        }
-        if (md->flags & IPA_METADATA_FLAGS_BG) {
-            s_ipa.blue_gain = md->blue_gain;
-        }
-        if (md->flags & IPA_METADATA_FLAGS_ET) {
-            s_ipa.exposure_us = md->exposure;
-        }
-        if (md->flags & IPA_METADATA_FLAGS_GN) {
-            s_ipa.sensor_gain = md->gain;
-        }
+    if (md->flags & IPA_METADATA_FLAGS_BG) {
+        s_ipa.ipa_blue_gain = md->blue_gain;
     }
+    if (md->flags & IPA_METADATA_FLAGS_ET) {
+        s_ipa.exposure_us = md->exposure;
+    }
+    if (md->flags & IPA_METADATA_FLAGS_GN) {
+        s_ipa.sensor_gain = md->gain;
+    }
+    in.counted = s_ipa.awb_counted;
+    in.raw_rg = s_ipa.awb_rg;
+    in.raw_bg = s_ipa.awb_bg;
+    in.sensor_gain = s_ipa.sensor_gain;
     taskEXIT_CRITICAL(&s_mux);
+
+    cam_awb_apply(&in, &md->flags, &md->red_gain, &md->blue_gain, md->ccm.matrix, init);
+
+    taskENTER_CRITICAL(&s_mux);
+    note_md(md);
+    taskEXIT_CRITICAL(&s_mux);
+}
+
+esp_err_t __wrap_esp_ipa_pipeline_process(esp_ipa_pipeline_handle_t h, const esp_ipa_stats_t *stats,
+                                          const esp_ipa_sensor_t *sensor, esp_ipa_metadata_t *md)
+{
+    esp_err_t err = __real_esp_ipa_pipeline_process(h, stats, sensor, md);
+    if (err == ESP_OK && md) {
+        after_ipa(stats, md, false);
+    }
+    return err;
+}
+
+esp_err_t __wrap_esp_ipa_pipeline_init(esp_ipa_pipeline_handle_t h, const esp_ipa_sensor_t *sensor,
+                                       esp_ipa_metadata_t *md)
+{
+    esp_err_t err = __real_esp_ipa_pipeline_init(h, sensor, md);
+    if (err == ESP_OK && md) {
+        after_ipa(NULL, md, true);
+    }
     return err;
 }
 
@@ -277,17 +300,4 @@ void cam_ipa_get_seen(cam_ipa_seen_t *out)
     taskENTER_CRITICAL(&s_mux);
     *out = s_ipa;
     taskEXIT_CRITICAL(&s_mux);
-}
-
-void cam_awb_set_patch(bool on)
-{
-    taskENTER_CRITICAL(&s_mux);
-    s_awb_patch = on;
-    taskEXIT_CRITICAL(&s_mux);
-    ESP_LOGI(TAG, "white balance from %s", on ? "the white patches directly (test mode)" : "the IPA (normal)");
-}
-
-bool cam_awb_get_patch(void)
-{
-    return s_awb_patch;
 }

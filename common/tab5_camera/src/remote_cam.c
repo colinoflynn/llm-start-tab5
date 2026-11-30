@@ -10,8 +10,9 @@
  *                                  white-balance gains and colour matrix asked for and
  *                                  applied, refused matrix updates (see ccm_fit.c)
  *   cam ccm [off | fit [PCT]]      colour matrix fitting off (driver default) / on
- *   cam awb [ipa | patch]          test: white balance from the IPA (normal) or straight
- *                                  from the raw colour of the AWB white patches
+ *   cam awb [own | ipa]            white balance: ours (awb.c, default on P4 < v3) or the IPA's
+ *   cam matrix [own | ipa]         colour matrix: ours (moderate, fixed) or the IPA's per colour temperature
+ *   cam wb                         one line: our gains, source, white patches, centre R G B (fast polling)
  *   cam light R G B [PCT] | off    whole screen one colour at PCT backlight (a light
  *                                  source for colour tests on a dark bench)
  */
@@ -240,13 +241,20 @@ static void do_stats(bool reset)
     cam_ipa_get_seen(&ip);
     tab5_remote_reply("ipa runs %lu gain_updates %lu exposure_us %lu sensor_gain %.2f", (unsigned long)ip.runs,
                       (unsigned long)ip.gain_updates, (unsigned long)ip.exposure_us, ip.sensor_gain);
-    tab5_remote_reply("awb_stats white_patches %lu raw_rg %.3f raw_bg %.3f raw_g %.1f -> gains red %.3f blue %.3f",
-                      (unsigned long)ip.awb_counted, ip.awb_rg, ip.awb_bg, ip.awb_g, ip.red_gain, ip.blue_gain);
+    tab5_remote_reply("awb_stats white_patches %lu raw_rg %.3f raw_bg %.3f raw_g %.1f ipa_gains %.3f %.3f sent %.3f %.3f",
+                      (unsigned long)ip.awb_counted, ip.awb_rg, ip.awb_bg, ip.awb_g, ip.ipa_red_gain,
+                      ip.ipa_blue_gain, ip.red_gain, ip.blue_gain);
+    cam_awb_state_t aw;
+    cam_awb_get(&aw);
+    tab5_remote_reply("own_awb %d own_matrix %d source %s conf %.2f gains %.3f %.3f target %.3f %.3f "
+                      "matrix_sat %.2f sends %lu %lu",
+                      aw.own_awb, aw.own_ccm, aw.source, aw.conf, aw.red_gain, aw.blue_gain, aw.target_red,
+                      aw.target_blue, aw.sat, (unsigned long)aw.sends, (unsigned long)aw.ccm_sends);
     float rg = 0, bg = 0, ccm[3][3] = { 0 };
     bool wb_on = false, ccm_on = false;
     if (cam_isp_wb_ccm(&rg, &bg, &wb_on, ccm, &ccm_on) == ESP_OK) {
         tab5_remote_reply("awb_gains on %d red %.3f blue %.3f", wb_on, rg, bg);
-        reply_matrix("ipa_ccm", ccm, ccm_on ? "" : " (off)");
+        reply_matrix("stored_ccm", ccm, ccm_on ? "" : " (off)");
     } else {
         tab5_remote_reply("awb_gains - (ISP device not available)");
     }
@@ -264,6 +272,28 @@ static void do_stats(bool reset)
         cam_ccm_reset_counts();
         tab5_remote_reply("counts reset");
     }
+}
+
+/* One line for fast polling (convergence / stability measurements). */
+static void do_wb_line(void)
+{
+    cam_awb_state_t a;
+    cam_awb_get(&a);
+    cam_ipa_seen_t ip;
+    cam_ipa_get_seen(&ip);
+    float c[3] = { 0 };
+    tab5_cam_frame_t f = { 0 };
+    if (tab5_camera_running() && tab5_camera_get_frame(&f, 0, 500) == ESP_OK) {
+        mean_rgb(&f, f.width / 3, f.height / 3, f.width * 2 / 3, f.height * 2 / 3, c);
+        tab5_camera_release_frame(&f);
+    }
+    int64_t t = a.stream_t0_us ? (esp_timer_get_time() - a.stream_t0_us) / 1000 : -1;
+    tab5_remote_reply("wb t_ms %lld src %s gains %.3f %.3f ipa %.3f %.3f patches %lu raw %.3f %.3f "
+                      "sgain %.1f sat %.2f centre %.1f %.1f %.1f rg %.3f bg %.3f settled_ms %lld",
+                      (long long)t, a.source, a.red_gain, a.blue_gain, ip.ipa_red_gain, ip.ipa_blue_gain,
+                      (unsigned long)ip.awb_counted, ip.awb_rg, ip.awb_bg, ip.sensor_gain, a.sat,
+                      c[0], c[1], c[2], c[1] > 0.5f ? c[0] / c[1] : 0, c[1] > 0.5f ? c[2] / c[1] : 0,
+                      (long long)(a.settled_us && a.stream_t0_us ? (a.settled_us - a.stream_t0_us) / 1000 : -1));
 }
 
 static lv_obj_t *s_light;
@@ -381,23 +411,32 @@ static void cmd_cam(const char *args)
         cam_ccm_stats_t cs;
         cam_ccm_get_stats(&cs);
         tab5_remote_reply("ccm fit %d min_scale %d", cs.fit_on, cs.min_scale_pct);
-    } else if (strcmp(sub, "awb") == 0) {
+    } else if (strcmp(sub, "awb") == 0 || strcmp(sub, "matrix") == 0) {
         if (argc >= 2) {
-            cam_awb_set_patch(strcmp(argv[1], "patch") == 0);
+            int own = strcmp(argv[1], "ipa") != 0;   /* own | patch | ipa */
+            if (strcmp(sub, "awb") == 0) {
+                cam_awb_set_mode(own, -1);
+            } else {
+                cam_awb_set_mode(-1, own);
+            }
         }
-        tab5_remote_reply("awb %s", cam_awb_get_patch() ? "patch" : "ipa");
+        cam_awb_state_t a;
+        cam_awb_get(&a);
+        tab5_remote_reply("awb %s matrix %s", a.own_awb ? "own" : "ipa", a.own_ccm ? "own" : "ipa");
+    } else if (strcmp(sub, "wb") == 0) {
+        do_wb_line();
     } else if (strcmp(sub, "light") == 0) {
         do_light(argc, argv);
     } else {
         tab5_remote_reply("error usage: cam status | inject SIZE [upright|raw] | real | grab [upright|raw] [Q] | "
                           "orient [ROT MX MY [save]] | orient reset | start [MODE] | stop | stats [reset] | "
-                          "ccm [off|fit [PCT]] | awb [ipa|patch] | light R G B [PCT]|off");
+                          "ccm [off|fit [PCT]] | awb [own|ipa] | matrix [own|ipa] | wb | light R G B [PCT]|off");
     }
     free(line);
 }
 
 __attribute__((constructor)) static void cam_remote_ctor(void)
 {
-    tab5_remote_add_command("cam", "status | inject SIZE [raw] | real | grab [raw] [Q] | orient ... | start | stop | stats | ccm | awb | light",
+    tab5_remote_add_command("cam", "status | inject SIZE [raw] | real | grab [raw] [Q] | orient ... | start | stop | stats | ccm | awb | matrix | wb | light",
                             cmd_cam);
 }

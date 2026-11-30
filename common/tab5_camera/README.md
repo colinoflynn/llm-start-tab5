@@ -143,49 +143,65 @@ arrive (`cam status` lines `frames`, `starts N failed M`, `last_error`).
 
 Remote command behind it: `cam status | inject SIZE [upright|raw] | real |
 grab [upright|raw] [Q] | orient [ROT MX MY [save]] | orient reset | start [MODE] | stop |
-stats [reset] | ccm [off|fit [PCT]] | awb [ipa|patch] | light R G B [PCT]|off`.
+stats [reset] | ccm [off|fit [PCT]] | awb [own|ipa] | matrix [own|ipa] | wb |
+light R G B [PCT]|off`.
 
-## Colours (white balance on ESP32-P4 below v3.0)
+## Colours (white balance and colour matrix)
 
-On P4 chips below v3.0 the ISP has no separate white-balance stage: esp_video
-multiplies the auto-white-balance gains into the ISP colour matrix (CCM), and a
-matrix entry must stay within +-4. With the SC202CS tuning shipped by
-esp_cam_sensor the product is above 4 in most light (indoor ~3000 K: blue entry
-~6; daylight: red entry ~4.1-4.8). The ISP driver then refused the whole matrix
-(`ISP_CCM: Matrix[2][2] value 6.2 is out of range`, `failed to set white
-balance`) and kept the identity or an old one: a green-yellow picture.
+Two problems with the camera driver's defaults on this module, both fixed inside
+this component (linker `--wrap`, see `CMakeLists.txt`; no managed component is
+edited):
 
-`src/ccm_fit.c` fixes that without touching managed components: the linker
-routes esp_video's calls of `esp_isp_ccm_configure()` through it (`--wrap`, see
-`CMakeLists.txt`). A matrix that fits goes through unchanged. One that does not
-is brought into range so that white stays white: first up to 20 % of brightness
-is given up (whole matrix scaled; colours exact), then colour saturation
-(blend towards the pure white-balance matrix). Daylight keeps full colour and is
-at most ~20 % darker; ~3000 K indoor light keeps ~80 % of the colour correction;
-very warm bulbs get mainly white balance. Settings: `CONFIG_TAB5_CAMERA_CCM_FIT`,
-`CONFIG_TAB5_CAMERA_CCM_MIN_SCALE` (Kconfig), or at run time
-`python tools/camera.py ccm off | fit [PCT]` (not saved). On v3.x chips (own
-gain stage, range +-16) the code only counts.
+1. **Green picture (P4 below v3.0).** That ISP has no separate white-balance
+   stage: esp_video multiplies the white-balance gains into the colour matrix
+   (CCM), whose entries must stay within +-4. With Espressif's SC202CS tuning the
+   product is above 4 in most light, the driver refused the whole matrix (`ISP_CCM:
+   Matrix[2][2] value 6.2 is out of range`) and the ISP kept the identity: green.
+   `src/ccm_fit.c` now brings any such matrix into range so that white stays white
+   (first up to 20 % brightness, then saturation; `CONFIG_TAB5_CAMERA_CCM_FIT`,
+   `CONFIG_TAB5_CAMERA_CCM_MIN_SCALE`, run time `camera.py ccm off | fit [PCT]`).
+   With our own matrix (below) it rarely has anything to do.
+2. **Blue picture.** Espressif's auto white balance (the "IPA") moves the measured
+   colour of the near-white areas onto its colour-temperature curve for this
+   sensor. The Tab5 module's colours lie far from that curve (bench: raw red/green
+   0.84, blue/green 0.57; the IPA picks gains for ~2900 K), so blue is boosted far
+   too much: "very blueish" in normal use, blue-violet on the bench. Its
+   per-colour-temperature matrices are also very strong, which at high sensor gain
+   turns noise into cyan/magenta blotches.
 
-Checking colours without a person: `python tools/camera.py stats` prints the mean
-R G B of the frame centre and of the whole frame (`rg`/`bg` = red/green and
-blue/green; about 1.0 on a white or grey surface), the sensor exposure and gain,
-the white-balance gains and matrix the auto white balance asked for, the matrix
-the ISP really got (`saturation`, `brightness` kept), and how many matrix
-updates were over the limit / fitted / `rejected` (should stay 0).
-`python tools/camera.py light 255 255 255` makes the whole screen a light
-(`light off` restores it). `stats` also shows what the auto white balance saw:
-the number of "white patches" and their raw red/green and blue/green, and the
-gains it chose. The IPA does not use the inverse of that raw colour directly: it
-moves it onto its colour-temperature curve first. Under light far from that
-curve (the dark bench: raw 0.84 / 0.58, gains chosen for ~2900 K) the result is
-a blue-violet picture even with fitting. `python tools/camera.py awb patch` is a
-test mode that takes the gains straight from the white patches instead (`awb
-ipa` = normal, the default after a reboot).
+**Our white balance and matrix (`src/awb.c`, default on P4 below v3.0).** The IPA
+still does exposure, gamma, sharpening, noise filter and lens shading; we replace
+only its white-balance gains and colour matrix:
+- Gains = raw green/red and green/blue of the near-white areas the ISP finds
+  (its AWB statistics, measured before any gain). The more such areas, the faster
+  the gains follow; smoothed, sent to the ISP only when they change by > 0.3 %.
+  Too few near-white areas: hold the last gains, then slowly balance the picture
+  towards grey on average, but never more than 30 % away from the last good gains
+  (a red wall stays red). Nothing measured since boot: fixed gains 1.5 / 1.8. All
+  gains stay inside a box of plausible light colours.
+- One moderate matrix: Espressif's 5000 K matrix blended towards "no correction"
+  (60 % strength up to 4x sensor gain, down to 20 % at 32x: dim light, less colour
+  noise). Rows sum to 1: grey stays grey.
+- Bench (dim, sensor gain ~36x, grey surface): IPA centre red/green 0.99, blue/green
+  1.54 (blue-violet); ours 0.93 / 1.03 (grey, very slightly cyan); gains settle
+  within ~0.3 s of camera start and moved by < 0.5 % over 60 s.
+- v3.x chips keep the IPA's white balance and matrix by default (real gain stage;
+  not tested here). Switch at run time on any chip: `camera.py awb own | ipa`,
+  `camera.py matrix own | ipa` (not saved). Build option: `CONFIG_TAB5_CAMERA_OWN_AWB`.
 
-The stored white balance is kept when the camera restarts (with fitting on): the
-IPA re-sends gains only when they change, so resetting them left a restarted
-camera in unchanged light with no white balance at all (yellow picture).
+**Checking colours without a person.** `python tools/camera.py stats`: mean R G B
+of the frame centre and whole frame (`rg`/`bg` = red/green and blue/green, about
+1.0 on white or grey paper), sensor gain, what the AWB statistics saw (white
+patches, raw colour), the IPA's gains and the ones sent, our state (`source`
+patch/grey/hold/default, confidence, gains, matrix strength), the matrix asked
+for and applied, and matrix updates over the limit / fitted / `rejected`
+(should stay 0). `python tools/camera.py wb` prints one line of the same (for
+polling). `python tools/camera.py light R G B [PCT]` turns the whole screen into a
+light (`light off`).
+
+The stored white balance is kept when the camera restarts: resetting it left a
+restarted camera without white balance (the IPA re-sends gains only when they
+change). Only with fitting off is it reset before the stream starts.
 
 ## Costs (1280x720 frame, from the camera spike)
 

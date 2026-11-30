@@ -2,7 +2,7 @@
 # live preview, JPEG, greyscale, test-picture injection, "cam" remote command).
 # WHOLE_ARCHIVE: the remote command registers itself from a constructor.
 idf_component_register(
-    SRCS "src/camera.c" "src/img.c" "src/preview.c" "src/remote_cam.c" "src/ccm_fit.c"
+    SRCS "src/camera.c" "src/img.c" "src/preview.c" "src/remote_cam.c" "src/ccm_fit.c" "src/awb.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "src"
     REQUIRES tab5_core lvgl__lvgl
@@ -17,6 +17,7 @@ idf_component_register(
 # the matrix inside the hardware range instead of letting the driver refuse it
 # (P4 < v3.0: white balance lives in that matrix). Linker option only: no
 # managed component is changed.
-# The IPA call (esp_ipa_pipeline_process) is wrapped too, read-only, for `cam stats`.
+# The IPA calls (esp_ipa_pipeline_init / _process) are wrapped too: src/awb.c
+# replaces the IPA's white-balance gains and colour matrix with ours (P4 < v3.0).
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_isp_ccm_configure"
-                      "-Wl,--wrap=esp_ipa_pipeline_process")
+                      "-Wl,--wrap=esp_ipa_pipeline_process" "-Wl,--wrap=esp_ipa_pipeline_init")

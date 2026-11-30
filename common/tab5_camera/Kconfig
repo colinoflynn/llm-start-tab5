@@ -39,4 +39,16 @@ menu "Tab5 camera helper"
             keeps full colour (at most ~20 % darker), indoor ~3000 K light keeps
             ~80 % of the colour correction, very warm bulbs mostly white balance only.
 
+    config TAB5_CAMERA_OWN_AWB
+        bool "Own white balance and colour matrix on ESP32-P4 below v3.0"
+        default y
+        help
+            Replace the IPA's white-balance gains (they come out too blue on the
+            Tab5's camera module) and its strong per-colour-temperature colour
+            matrix with tab5_camera's own (src/awb.c): gains from the near-white
+            areas, grey-world fallback, smoothing, a moderate fixed matrix that
+            gets milder at high sensor gain. Ignored on v3.x chips (they keep the
+            IPA; switch at run time with `cam awb own`, `cam matrix own`).
+            Run time: `cam awb own|ipa`, `cam matrix own|ipa`.
+
 endmenu

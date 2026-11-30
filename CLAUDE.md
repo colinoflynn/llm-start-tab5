@@ -193,17 +193,15 @@ Injection (test without a person): `camera.py inject` (camera sees a picture,
 - `camera.py inject` pictures are stretched to 720x1280: use portrait 9:16 images.
 - Orientation default 270 deg, not yet checked against a real scene: `camera.py orient ... --save`.
 - Test the camera with the REAL sensor too, and re-open it from another camera demo: injected
-  pictures hide sensor/ISP problems. Colours on P4 < v3.0: the ISP has no white-balance stage, so
-  esp_video multiplies the white-balance gains into the colour matrix (CCM), whose entries must stay
-  within +-4. With the SC202CS tuning that fails in most light (`ISP_CCM: Matrix[2][2] value 6.2 is
-  out of range`); the ISP kept the old/identity matrix: green picture, and in v1.0 the next
-  `VIDIOC_STREAMON` failed. tab5_camera now fits the matrix into range (src/ccm_fit.c, linker
-  `--wrap` of `esp_isp_ccm_configure`, no managed component edited; Kconfig `TAB5_CAMERA_CCM_FIT`
-  / `_MIN_SCALE`). Keep the stored white balance across restarts: the IPA re-sends gains only when
-  they change (a reset left a restarted camera yellow); only with fitting off is it reset at start.
-  `camera.py stats` shows centre R G B, gains, requested/applied matrix and `rejected` (should stay
-  0); `camera.py ccm off|fit` switches the fitting for comparisons; `camera.py light R G B` turns the
-  screen into a light. `cam status` shows `starts N failed M` and `last_error`.
+  pictures hide sensor/ISP problems. Colours: Espressif's auto white balance is too blue on this
+  module and on P4 < v3.0 its gains x colour matrix exceeded the ISP's +-4 limit (`ISP_CCM: Matrix[2][2]
+  value 6.2 is out of range`, green picture). tab5_camera replaces both on P4 < v3.0 (src/awb.c: own
+  gains from the near-white areas + moderate fixed matrix; src/ccm_fit.c: matrix fitted into range;
+  linker `--wrap` of `esp_isp_ccm_configure` / `esp_ipa_pipeline_*`, no managed component edited).
+  v3 keeps Espressif's. Compare at run time: `camera.py awb own|ipa`, `matrix own|ipa`, `ccm fit|off`.
+  `camera.py stats` / `wb`: centre R G B (`rg`/`bg` ~1.0 on white paper), gains, `rejected` (stays 0).
+  `camera.py light R G B` turns the screen into a light. The stored white balance is kept across
+  camera restarts (resetting it left a restarted camera yellow). `cam status`: `starts N failed M`.
 - Photo save: ~190 ms JPEG encode + ~1.2 s write to internal flash.
 
 **Audio**
