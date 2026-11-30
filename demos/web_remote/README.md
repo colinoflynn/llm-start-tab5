@@ -1,5 +1,8 @@
 # Web Remote
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 **What it shows:** the Tab5 is a little web server on your network that you can
 script. Open the address shown on its screen (or scan the QR code) with a phone or a PC
 on the same network and you get a page that can:

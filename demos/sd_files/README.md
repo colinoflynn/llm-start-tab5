@@ -1,5 +1,8 @@
 # Files
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 A file browser for the Tab5's two storage places:
 
 - **SD card** (`/sdcard`): a microSD card in the slot, FAT32-formatted.

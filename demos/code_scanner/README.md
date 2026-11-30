@@ -1,5 +1,8 @@
 # Code Scanner
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 Point the Tab5's camera at a **QR code** or a **shop barcode** and it reads it,
 beeps, outlines it in green, and does something useful with it:
 

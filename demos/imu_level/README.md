@@ -1,5 +1,8 @@
 # Level & Motion (`imu_level`)
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 The Tab5 has a motion sensor (an *IMU*: accelerometer + gyroscope, Bosch BMI270).
 The accelerometer feels gravity, so it knows which way is down; the gyroscope
 feels turning. This demo uses them three ways:

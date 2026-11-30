@@ -1,5 +1,8 @@
 # Weather
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 **What it shows:** "fetch JSON from the internet, show it". The Tab5 asks the free
 [Open-Meteo](https://open-meteo.com/) weather service (no account, no key) for a forecast,
 gets back JSON, picks out a few numbers and draws them with simple icons.

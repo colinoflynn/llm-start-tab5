@@ -1,5 +1,8 @@
 # Tone Pad
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 A touch piano and sound effects, to show off the speaker.
 
 - **Piano**: C4 to F5 (one and a half octaves). Pick the sound colour: Sine (soft),

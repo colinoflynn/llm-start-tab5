@@ -1,5 +1,8 @@
 # Sound Meter
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 What the Tab5's microphones hear, live:
 
 - **Level** in dB with a bar and a white **peak-hold** mark (the loudest moment of

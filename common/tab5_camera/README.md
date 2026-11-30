@@ -1,5 +1,8 @@
 # tab5_camera: the camera helper
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 Every demo that uses the Tab5 camera goes through this component. It switches the
 camera on and off (shared between users), hands out frames, draws a fast live
 preview inside your LVGL screen, encodes JPEGs, makes small greyscale images for

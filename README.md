@@ -1,5 +1,8 @@
 # tab5-starter
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 Make the **M5Stack Tab5** do things in the physical world, with Claude Code doing the
 embedded programming for you.
 

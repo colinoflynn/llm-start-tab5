@@ -1,5 +1,8 @@
 # tab5_audio: microphones and speaker in a few lines
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 Shared helper for every demo that listens or makes sound. Add `tab5_audio` to
 your demo's `REQUIRES` and `#include "tab5_audio.h"`.
 

@@ -1,5 +1,8 @@
 # Pins & Grove (`grove_io`)
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 Your first step into "the physical world": switch an LED, read a button, dim a
 light, measure a voltage, and find sensors plugged into the Grove socket.
 Every tool has a **pin** chooser, so you can use whichever free pin you wired.

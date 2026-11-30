@@ -1,5 +1,8 @@
 # Power Monitor (`power_monitor`)
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 Where does the Tab5's energy go? The Tab5 measures its own battery with a
 small "power monitor" chip (INA226) sitting in the battery wire. This demo shows:
 

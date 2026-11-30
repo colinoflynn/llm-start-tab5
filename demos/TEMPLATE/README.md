@@ -1,5 +1,8 @@
 # My Demo
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 **What it shows:** one or two sentences for a newcomer.
 
 ## What to try

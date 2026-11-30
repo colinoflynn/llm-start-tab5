@@ -1,5 +1,8 @@
 # Status Board
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 **What it shows:** a wall display for the things you watch: a grid of tiles, each one
 fed by a web API, an HTTP health check, an MQTT topic or the Tab5 itself, coloured by
 rules you write in a JSON file. Tap a tile for details; a tile can also have a

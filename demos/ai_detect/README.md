@@ -1,5 +1,8 @@
 # AI Detect
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 Small neural networks running **on the Tab5 itself** find people, faces or cats in
 the camera picture and draw a box with a score around each one. Nothing is sent to
 the internet; no cloud account needed.

@@ -1,5 +1,8 @@
 # Photo Reader
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 Point the Tab5 at something, tap **Capture**, get text back:
 
 - **Read text**: copies out the text of a label, receipt, sign or whiteboard (OCR).

@@ -1,5 +1,8 @@
 # Hello Touch
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 **What it shows:** the smallest "it reacts to me" demo, and the shape every demo
 has: `start()` builds the screen, `stop()` cleans up. Three buttons count presses
 and pick the pen colour, a slider sets the screen brightness, and the drawing area

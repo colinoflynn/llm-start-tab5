@@ -1,5 +1,8 @@
 # Wi-Fi Clock
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 **What it shows:** getting online and getting the time from the internet. A big
 clock with date and time zone, where the time came from (internet, the
 battery-backed clock chip, or not set yet), and the shared Wi-Fi picker: scan,

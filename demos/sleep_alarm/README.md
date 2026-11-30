@@ -1,5 +1,8 @@
 # Sleep & Alarm
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 The Tab5's real-time clock chip (an Epson RX8130 that keeps time while the Tab5 is off)
 and the ways the Tab5 can save power.
 

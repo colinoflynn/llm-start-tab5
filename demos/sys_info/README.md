@@ -1,5 +1,8 @@
 # System Info
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 "What is in this thing?" One scrolling page about the Tab5 it runs on:
 
 - **Chip**: ESP32-P4 and its revision (v1.3 on early units; v3.x needs a different

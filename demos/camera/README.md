@@ -1,5 +1,8 @@
 # Camera
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 The Tab5's camera live on the screen. Take photos, look at them again, and try
 three live effects that change every pixel of every frame.
 

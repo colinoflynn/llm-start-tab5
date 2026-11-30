@@ -1,5 +1,8 @@
 # Pine Drop
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 A downhill skiing game for the Tab5. You ski down an endless slope that is
 made up as you go. Tilt the tablet left and right to steer. Tip the top edge
 away from you to tuck (go faster), or toward you to brake. Ski through the

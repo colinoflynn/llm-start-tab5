@@ -1,5 +1,8 @@
 # Motion Alarm
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 The camera watches the room. Arm the alarm, walk away; when something moves, the
 Tab5 sounds a siren, flashes the screen red, saves a photo with the time, adds a line
 to the event log and, if you set it up, sends a message to your phone.

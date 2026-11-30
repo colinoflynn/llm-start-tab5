@@ -1,5 +1,8 @@
 # tab5_storage: where files go
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 One helper so every demo saves files the same way. Header: `include/tab5_storage.h`.
 Add `tab5_storage` to `REQUIRES` in your demo's `CMakeLists.txt`.
 

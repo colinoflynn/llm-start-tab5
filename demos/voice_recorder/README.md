@@ -1,5 +1,8 @@
 # Voice Recorder
 
+*🤖WARNING🤖: This file LLM generated and may read oddly. Will eventually be human-edited
+for that real-life touch and typos.*
+
 Record from the microphones, play it back on the speaker, and see the waveform.
 
 - **Record** starts, **Stop** ends a recording (up to 30 s each). The waveform
