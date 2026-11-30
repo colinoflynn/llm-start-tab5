@@ -306,7 +306,7 @@ static void do_launch(const char *name)
     tab5_unlock();
 }
 
-#define MAX_HOOKS 8
+#define MAX_HOOKS 32
 static void (*s_hooks[MAX_HOOKS])(void);
 static int s_nhooks;
 

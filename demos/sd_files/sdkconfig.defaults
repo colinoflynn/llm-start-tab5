@@ -1,0 +1,5 @@
+# Long file names on FAT (SD card and /storage) instead of 8.3 names.
+CONFIG_FATFS_LFN_HEAP=y
+# PNG decoder (LVGL's lodepng) for the picture viewer. Adds ~40 KB of code,
+# harmless for other demos (they can use PNGs too).
+CONFIG_LV_USE_LODEPNG=y
