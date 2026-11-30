@@ -98,7 +98,7 @@ esp_err_t tab5_net_send_error(httpd_req_t *req, const char *status, const char *
 
 /* ---- Small things ---------------------------------------------------------------- */
 
-/* A short id for this Tab5: last 3 bytes of its MAC address in hex ("e2eafc").
+/* A short id for this Tab5: last 3 bytes of its MAC address in hex ("a1b2c3").
  * Handy for unique MQTT topic names. */
 const char *tab5_net_device_id(void);
 
