@@ -26,8 +26,8 @@
  * pacing, every consumer sees it) until `python tools/camera.py real`.
  * `camera.py grab` saves what the camera sees right now. See README.md.
  *
- * Build options: a demo that uses this helper must have the camera lines from
- * common/tab5_camera/sdkconfig.camera in its sdkconfig.defaults (see README.md).
+ * Build options: the camera driver lines are in the repo's sdkconfig.defaults
+ * (every project gets them; nothing to add in a demo).
  */
 #pragma once
 

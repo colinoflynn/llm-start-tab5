@@ -7,11 +7,8 @@
 CONFIG_IDF_TARGET="esp32p4"
 
 # ---- Chip revision -----------------------------------------------------------
-# ESP32-P4 chips before v3.0 and from v3.0 on need different firmware.
-# Tab5 units sold so far have v1.x chips (the bench unit is v1.3).
-# For a v3.x chip put "# CONFIG_ESP32P4_SELECTS_REV_LESS_V3 is not set" in sdkconfig.local.
-CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
-CONFIG_ESP32P4_REV_MIN_100=y
+# Not set here: cmake/tab5.cmake adds cmake/chiprev-v1.defaults (default) or
+# chiprev-v3.defaults (idf.py -DTAB5_CHIP_REV=v3 ...). See CLAUDE.md.
 
 # ---- Flash and partitions (16 MB flash) ----------------------------------------
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
@@ -34,14 +31,23 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_SPEED_200M=y
 CONFIG_SPIRAM_XIP_FROM_PSRAM=y
 CONFIG_SPIRAM_USE_MALLOC=y
-CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=512
 CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY=y
 CONFIG_SPIRAM_MEMTEST=n
+# Zero-initialised static data marked EXT_RAM_BSS_ATTR (and lwIP's, and the
+# libraries mapped in demos/*/linker.lf) lives in PSRAM, not internal RAM.
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
 # ---- Console: the USB-C port (USB Serial/JTAG) ----------------------------------
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# ---- Board support package (espressif/m5stack_tab5) -------------------------------
+# On a driver error the BSP returns an error instead of asserting (rebooting):
+# the helpers in common/ handle the error (e.g. retry the microphone chip).
+CONFIG_BSP_ERROR_CHECK=n
 
 # ---- Display (BSP) ----------------------------------------------------------------
 CONFIG_BSP_LCD_DPI_BUFFER_NUMS=1
@@ -81,3 +87,28 @@ CONFIG_ESP32P4_TAB5_C6_BOARD=y
 CONFIG_ESP_HOSTED_HOST_RESET_GPIO=15
 # tab5_wifi powers the C6 first, then starts ESP-Hosted itself
 CONFIG_ESP_HOSTED_AUTO_CALL_INIT_BEFORE_APP_MAIN=n
+
+# ---- TLS (HTTPS) ---------------------------------------------------------------
+# mbedTLS buffers (~40 KB per connection) in PSRAM instead of scarce internal RAM.
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+
+# ---- Files ------------------------------------------------------------------------
+# Long file names on FAT (/storage and the SD card) instead of 8.3 names.
+CONFIG_FATFS_LFN_HEAP=y
+
+# ---- LVGL extras used by demos (only add code when used) ---------------------------
+CONFIG_LV_USE_QRCODE=y
+CONFIG_LV_USE_LODEPNG=y
+
+# ---- C++ ------------------------------------------------------------------------
+# zxing-cpp (code_scanner) and esp-dl (ai_detect) use C++ exceptions.
+CONFIG_COMPILER_CXX_EXCEPTIONS=y
+
+# ---- Camera (common/tab5_camera; unknown-symbol notes in builds without it) -------
+CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y
+CONFIG_CAMERA_SC202CS=y
+CONFIG_CAMERA_SC202CS_MIPI_RAW8_1280X720_30FPS=y
+CONFIG_CAMERA_SC202CS_MIPI_RAW8_1600X1200_30FPS=y
+CONFIG_CAMERA_SC202CS_MIPI_RAW10_1600X900_30FPS=y
+# ISP control task stack (16 KB) in PSRAM instead of scarce internal RAM
+CONFIG_ISP_PIPELINE_CONTROLLER_TASK_STACK_USE_PSRAM=y

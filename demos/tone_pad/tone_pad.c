@@ -300,6 +300,8 @@ static void pad_stop(void)
 TAB5_DEMO(tone_pad,
           .title = "Tone Pad",
           .description = "Touch piano and sound effects on the speaker.",
-          .icon = LV_SYMBOL_BELL,
+          .icon = LV_SYMBOL_KEYBOARD,
+          .order = 40,
+          .group = "Start here",
           .start = pad_start,
           .stop = pad_stop);

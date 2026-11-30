@@ -10,8 +10,9 @@ build time and puts a tile for it in its menu.
    unique, and not the name of an existing ESP-IDF or registry component
    (`camera`, `wifi`, `lvgl`, `audio`, `bsp`… are taken). Rename `TEMPLATE.c`,
    its entry in `CMakeLists.txt`, and the first argument of `TAB5_DEMO(...)`, all to `<name>`.
-2. Only touch files inside `demos/<name>/`. Never edit `common/`, `tour/`, `cmake/`,
-   the root `sdkconfig.defaults` or another demo. If you need a change there, say so in your report.
+2. Only touch files inside `demos/<name>/`. Do not edit `common/`, `tour/`, `cmake/`,
+   the root `sdkconfig.defaults` or another demo just for your demo; if shared code really
+   needs a change, keep it small and API-compatible and run `tools/selftest.py` afterwards.
 3. Keep `WHOLE_ARCHIVE` in your `CMakeLists.txt` (without it the linker drops your demo).
 4. `start(screen)` runs with the display lock held: build your UI as children of `screen`
    (720 x 1200 in the tour, 720 x 1280 standalone; use `lv_obj_get_height(screen)`
@@ -28,7 +29,11 @@ build time and puts a tile for it in its menu.
    `tab5_lock(-1)` … `tab5_unlock()` around LVGL calls from it.
 8. Wi-Fi is shared: use `tab5_wifi_connect()`, never `esp_wifi_stop/deinit`.
 9. Big buffers go in PSRAM (`heap_caps_malloc(n, MALLOC_CAP_SPIRAM)`); internal RAM is scarce.
-10. Done means: the standalone build and the tour build compile without warnings,
+   Big static arrays: `EXT_RAM_BSS_ATTR` (from `esp_attr.h`) puts them in PSRAM too.
+10. Anything driven by a sensor accepts injected values (camera/audio/IMU helpers already
+    do; for your own input add a `tab5_remote_add_command`), so it can be tested with nobody
+    at the board. Document those commands in the README under "Testing without touching the board".
+11. Done means: the standalone build and the tour build compile without warnings,
     and on the board the demo opens, works and closes 5 times with flat free heap
     in the log (see "Testing on the board").
 
@@ -40,11 +45,13 @@ demos/<name>/
   <name>.c              your code, ending with one TAB5_DEMO(...) line
   idf_component.yml     optional: components from the ESP Component Registry
   sdkconfig.defaults    optional: extra build options (they also apply to the tour!)
+  linker.lf             optional: move a library's static data to PSRAM (see demos/ai_detect)
   standalone/           a small project that builds only this demo; copy unchanged
     CMakeLists.txt
     main/CMakeLists.txt
     main/main.c
-  README.md             optional, short: what it shows, how to use it
+  README.md             what it shows, what to try, hardware used, "Testing without touching
+                        the board", "Ideas to ask your Claude for next" (copy demos/weather/README.md)
 ```
 
 More `.c` files: list them in `SRCS`. Assets (images, sounds, models): see "Memory" below.
@@ -62,6 +69,7 @@ TAB5_DEMO(my_demo,                      /* = folder name */
           .description = "One line for the menu tile.",
           .icon        = LV_SYMBOL_IMAGE,   /* optional, any LV_SYMBOL_... */
           .order       = 0,                 /* optional, lower = earlier in the menu */
+          .group       = "Sound",           /* optional menu heading; none = "Your demos" (top) */
           .start       = my_start,
           .stop        = my_stop);
 ```
@@ -82,7 +90,13 @@ From `tab5.h` (component `tab5_core`, always available):
 | Free memory to the log | `tab5_log_heap("label")` |
 | Your own remote command (for tests) | `tab5_remote_add_command("name", "help", fn)` + `tab5_remote_reply(...)` |
 | Open a demo / go back from code | `tab5_demo_launch("name")`, `tab5_demo_back()` |
-| Lower level | `tab5_display()`, `tab5_touch_indev()`, the BSP header `bsp/m5stack_tab5.h` (audio, camera, IMU, SD card, I2C bus `bsp_i2c_get_handle()`) |
+| Board variant | `tab5_board_version()` (1 ILI9881C, 2 ST7123, 3 ST7121), `tab5_board_panel_name()` |
+| Direct frame buffer (games) | `tab5_display_framebuffer()`, `tab5_display_wait_vsync(ms)`, `tab5_display_refresh_hz()` |
+| Lower level | `tab5_display()`, `tab5_touch_indev()`, the BSP header `bsp/m5stack_tab5.h` (I2C bus `bsp_i2c_get_handle()`) |
+
+Other helpers (add to `REQUIRES`; each has a README in its folder): `tab5_camera`,
+`tab5_audio`, `tab5_imu`, `tab5_net`, `tab5_storage`. Use them instead of the BSP
+directly: they share the hardware between demos and support injection for tests.
 
 From `tab5_wifi.h` (add `tab5_wifi` to `REQUIRES`):
 
@@ -102,22 +116,19 @@ stop() sets a `stop` flag and waits (e.g. on a semaphore) until the task has exi
 
 ## Memory
 
-- Internal RAM: about 150 KB free after boot in the tour with Wi-Fi on (it is shared with
-  Wi-Fi, LVGL's draw buffers and every task stack). Keep task stacks modest (4-8 KB);
-  put large stacks in PSRAM with `xTaskCreatePinnedToCoreWithCaps(..., MALLOC_CAP_SPIRAM)`.
-- PSRAM: 32 MB, about 29 MB free. `malloc()` of 16 KB or more lands there automatically;
-  `heap_caps_malloc(n, MALLOC_CAP_SPIRAM)` to be explicit.
-- Display: one 720 x 1280 RGB565 frame buffer (1.8 MB, PSRAM) owned by the display driver.
-  LVGL draws changed areas into two 720 x 50-line buffers in internal RAM; the DMA2D engine
-  copies them into the frame buffer. Not tear-free: large fast animations can show tearing.
-  Colour format is RGB565 (`LV_COLOR_FORMAT_RGB565`, 2 bytes per pixel).
+- Internal RAM: ~170 KB free at the menu with Wi-Fi up, ~135 KB of it DMA-capable
+  (`heap_dma` in `tools/tab5.py info`). Drivers, HTTPS (AES DMA) and task stacks need it.
+  Keep `heap_dma` above ~40 KB while your demo runs. Keep task stacks modest (4-8 KB); big
+  stacks in PSRAM with `xTaskCreatePinnedToCoreWithCaps(..., MALLOC_CAP_SPIRAM)` (such a task
+  must not write /storage or NVS, and is deleted with `vTaskDeleteWithCaps` from stop()).
+- PSRAM: 32 MB, ~23 MB free. `malloc()` above 512 bytes lands there automatically.
+- Display: one 720 x 1280 RGB565 frame buffer (1.8 MB, PSRAM). LVGL draws changed areas into
+  one 720 x 50-line buffer in internal RAM; the DMA2D engine copies it into the frame buffer.
+  Not tear-free: large fast animations can tear.
 - An `lv_canvas` needs its own pixel buffer: allocate it in PSRAM, free it in stop().
-- LVGL objects use `malloc()` (internal RAM for small ones). Thousands of objects are too many;
-  reuse objects and update them instead of recreating.
-- Flash: the app partition is 8 MB (the tour is ~2 MB today). A 7.9 MB `storage` data partition
-  (FAT, label `storage`) is reserved for assets and models; ask the coordinator before using it
-  so demos do not fight over it. Small assets can be compiled in with `EMBED_FILES` in
-  `idf_component_register`.
+- Flash: the app partition is 12 MB (the tour is 7.3 MB). `/storage` (3.9 MB FAT, via
+  `common/tab5_storage`) is shared: use a folder named after your demo. Small assets can be
+  compiled in with `EMBED_FILES` in `idf_component_register`.
 
 ## Dependencies
 
@@ -130,15 +141,12 @@ stop() sets a `stop` flag and waits (e.g. on a semaphore) until the task has exi
 
 ## Building
 
-From the repo root, in an ESP-IDF shell (`. $IDF_PATH/export.sh`, or "ESP-IDF PowerShell" on Windows):
+From the repo root (ESP-IDF activated per command, see CLAUDE.md):
 
 ```
-idf.py -C demos/<name>/standalone build      # just your demo (fast, small)
-idf.py -C tour build                          # everything, with the menu
+bash -c '. setup/env.sh && idf.py -C demos/<name>/standalone build'   # just your demo
+bash -c '. setup/env.sh && idf.py -C tour build'                      # everything, with the menu
 ```
-
-Bench agents: build into a folder outside the repo with `-B ~/tab5-wt/<you>/<name>` and
-never hold the board lock while building.
 
 ## Testing on the board
 
@@ -146,7 +154,7 @@ All tools take `-p PORT` (or use `$TAB5_PORT`, or auto-detect the Tab5's USB id)
 restarts the app.
 
 ```
-idf.py -C demos/<name>/standalone -p PORT flash        # flash (builds first if needed)
+bash -c '. setup/env.sh && idf.py -C demos/<name>/standalone -p PORT flash'   # flash
 python tools/monitor.py -p PORT --reset --seconds 15    # reboot + boot log, then exit
 python tools/screenshot.py -p PORT -o shot.png          # what the screen shows now
 python tools/touch.py -p PORT tap 360 640               # x 0..719, y 0..1279
@@ -154,6 +162,7 @@ python tools/touch.py -p PORT drag 360 1000 360 300 --ms 300
 python tools/tab5.py -p PORT info                        # uptime, demo, free heap
 python tools/tab5.py -p PORT launch <name>               # in the tour: open your demo
 python tools/tab5.py -p PORT back                        # and close it
+python tools/selftest.py --only <name>                   # scripted run (add your steps to ACTIONS)
 ```
 
 Look at every screenshot (right way up, colours right, text readable, nothing cut off).

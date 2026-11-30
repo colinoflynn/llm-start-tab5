@@ -635,7 +635,8 @@ __attribute__((constructor)) static void weather_register_cmd(void)
 TAB5_DEMO(weather,
           .title = "Weather",
           .description = "Fetch a forecast as JSON from the internet and draw it.",
-          .icon = LV_SYMBOL_IMAGE,
-          .order = 10,
+          .icon = LV_SYMBOL_TINT,
+          .order = 310,
+          .group = "Internet",
           .start = weather_start,
           .stop = weather_stop);

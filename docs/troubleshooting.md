@@ -184,8 +184,9 @@ fails, delete the project's `managed_components/` and `dependencies.lock` too.
 - **Wrong password**: it gives up after 2-3 tries (`state failed` in
   `python tools/tab5.py wifi status`). Set it again:
   `python tools/tab5.py wifi set "NETWORK" "PASSWORD"` or in Wi-Fi Clock.
-- **Forgotten after flashing**: flashing a prebuilt image erases the saved network
-  (`doctor.py`: "no Wi-Fi network saved"). Set it again.
+- **Forgotten after flashing**: `prebuilt/flash.py` keeps the saved network (unless
+  `--erase-settings` or `--erase`); flashing a whole merged image by hand at 0x0, or
+  `idf.py erase-flash`, erases it (`doctor.py`: "no Wi-Fi network saved"). Set it again.
 - **Captive portals** (hotel/guest Wi-Fi with a login page) and enterprise Wi-Fi
   (username + password) do not work. A phone hotspot does.
 - **Test it:** `python tools/tab5.py wifi test` checks time sync and an HTTPS request.

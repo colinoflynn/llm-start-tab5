@@ -1061,7 +1061,8 @@ __attribute__((constructor)) static void status_board_register_cmd(void)
 TAB5_DEMO(status_board,
           .title = "Status Board",
           .description = "Tiles for your services: JSON APIs, HTTP checks, MQTT, webhooks.",
-          .icon = LV_SYMBOL_LIST,
-          .order = 12,
+          .icon = LV_SYMBOL_BARS,
+          .order = 330,
+          .group = "Internet",
           .start = status_board_start,
           .stop = status_board_stop);

@@ -20,8 +20,8 @@ This repo gives you:
 - **One-command setup** for macOS, Windows and Linux, and a **doctor** that says what is
   wrong and how to fix it.
 
-![The tour menu, Pine Drop, AI Detect, Sound Meter](docs/img/tour-1.png)
-![Weather, Status Board, Web Remote, Level](docs/img/tour-2.png)
+![The tour menu, Pine Drop, Code Scanner, Sound Meter](docs/img/tour-1.png)
+![Weather, Tone Pad, Motion Alarm, Level & Motion](docs/img/tour-2.png)
 
 ## The demos
 
@@ -29,25 +29,31 @@ This repo gives you:
 
 | Demo | What it does | Hardware it shows |
 | --- | --- | --- |
+| **Start here** | | |
 | [Hello Touch](demos/hello_touch/) | Buttons, a brightness slider and multi-finger drawing | touch screen, backlight |
-| [Wi-Fi Clock](demos/wifi_clock/) | Join a Wi-Fi network on the screen, show internet time | Wi-Fi, on-screen keyboard |
-| [Camera](demos/camera/) | Live picture, photos, gallery, live effects | camera, JPEG encoder, SD card |
-| [Motion Alarm](demos/motion_alarm/) ★ | Camera watches; siren, photo and phone alert on motion | camera, speaker, Wi-Fi |
-| [AI Detect](demos/ai_detect/) ★ | Neural networks on the device find people, faces, cats | camera, on-chip AI |
-| [Code Scanner](demos/code_scanner/) ★ | Reads QR codes and shop barcodes; joins Wi-Fi, looks up products | camera, speaker, Wi-Fi |
-| [Photo Reader](demos/photo_reader/) ★ | Point, tap, get text back: read labels, describe, ask (Claude API) | camera, Wi-Fi, cloud AI |
-| [Sound Meter](demos/sound_meter/) | Level in dB, spectrum, spectrogram, clap counter | microphones |
-| [Tone Pad](demos/tone_pad/) | Touch piano and sound effects | speaker |
-| [Voice Recorder](demos/voice_recorder/) | Record, play back, see the waveform | microphones, speaker, SD card |
-| [Level & Motion](demos/imu_level/) | Bubble level, shake to change colour, turns with the tablet | motion sensor (IMU) |
 | [Pine Drop](demos/pine_drop/) ★ | Tilt-to-steer downhill skiing game, 2D and 3D views | motion sensor, fast graphics |
-| [Pins & Grove](demos/grove_io/) | Blink an LED, read a button, dim, measure volts, find I2C sensors | GPIO pins, Grove port |
-| [Power Monitor](demos/power_monitor/) | Battery voltage, current and charging, live chart | power monitor chip |
-| [Sleep & Alarm](demos/sleep_alarm/) | Clock-chip alarm, countdown, light/deep sleep and wake-up | real-time clock, power |
+| [Level & Motion](demos/imu_level/) | Bubble level, shake to change colour, turns with the tablet | motion sensor (IMU) |
+| [Tone Pad](demos/tone_pad/) | Touch piano and sound effects | speaker |
+| **Camera and AI** | | |
+| [Camera](demos/camera/) | Live picture, photos, gallery, live effects | camera, JPEG encoder, SD card |
+| [Code Scanner](demos/code_scanner/) ★ | Reads QR codes and shop barcodes; joins Wi-Fi, looks up products | camera, speaker, Wi-Fi |
+| [AI Detect](demos/ai_detect/) ★ | Neural networks on the device find people, faces, cats | camera, on-chip AI |
+| [Motion Alarm](demos/motion_alarm/) ★ | Camera watches; siren, photo and phone alert on motion | camera, speaker, Wi-Fi |
+| [Photo Reader](demos/photo_reader/) ★ | Point, tap, get text back: read labels, describe, ask (Claude API) | camera, Wi-Fi, cloud AI |
+| **Sound** | | |
+| [Sound Meter](demos/sound_meter/) | Level in dB, spectrum, spectrogram, clap counter | microphones |
+| [Voice Recorder](demos/voice_recorder/) | Record, play back, see the waveform | microphones, speaker, SD card |
+| **Internet** | | |
+| [Wi-Fi Clock](demos/wifi_clock/) | Join a Wi-Fi network on the screen, show internet time | Wi-Fi, on-screen keyboard |
 | [Weather](demos/weather/) | Fetch a forecast as JSON from the internet and draw it | Wi-Fi, HTTPS |
 | [Web Remote](demos/web_remote/) | The Tab5 serves a web page and JSON API you can script | Wi-Fi, web server |
 | [Status Board](demos/status_board/) ★ | Tiles for your services: JSON APIs, HTTP checks, MQTT, webhooks | Wi-Fi, HTTPS, MQTT |
+| **Sensors and pins** | | |
+| [Power Monitor](demos/power_monitor/) | Battery voltage, current and charging, live chart | power monitor chip |
+| [Pins & Grove](demos/grove_io/) | Blink an LED, read a button, dim, measure volts, find I2C sensors | GPIO pins, Grove port |
+| **Board and files** | | |
 | [Files](demos/sd_files/) ★ | Browse SD card and internal storage, view text and pictures | microSD, flash storage |
+| [Sleep & Alarm](demos/sleep_alarm/) | Clock-chip alarm, countdown, light/deep sleep and wake-up | real-time clock, power |
 | [System Info](demos/sys_info/) | Chip, memory, board variant, flash layout, speed test | the chip itself |
 
 ## Quick start
@@ -137,7 +143,8 @@ Then ask your Claude something like:
   a PNG that Claude looks at; `tools/touch.py` taps and swipes; `tools/camera.py inject`
   shows the camera a test picture; `tools/monitor.py` reads the log; `tools/tab5.py` opens
   demos, sets Wi-Fi and talks to each demo's test commands. So "build it, flash it, look
-  at it, fix it" happens without you in the loop.
+  at it, fix it" happens without you in the loop. `tools/selftest.py` runs every demo
+  once and reports what broke ("run the self-test and tell me what is wrong").
 - **Each demo's README** ends with "Ideas to ask your Claude for next".
 
 Good first prompts, from easy to ambitious:

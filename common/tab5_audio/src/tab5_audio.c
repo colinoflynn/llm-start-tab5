@@ -23,6 +23,8 @@
 #include "esp_random.h"
 #include "bsp/m5stack_tab5.h"
 #include "esp_codec_dev.h"
+#include "driver/i2c_master.h"
+#include "tab5.h"
 #include "audio_internal.h"
 
 static const char *TAG = "tab5_audio";
@@ -71,6 +73,7 @@ static struct {
     int ref;
     volatile bool running, quit;
     esp_codec_dev_handle_t spk, mic;
+    volatile bool mic_open;                    /* false: speaker-only (start_speaker, or no ES7210) */
     int volume;
     float gain_db;
     int16_t *rx, *tx;
@@ -334,63 +337,152 @@ static void mix_block(void)
 static void audio_task(void *arg)
 {
     while (!s.quit) {
-        int r = esp_codec_dev_read(s.mic, s.rx, BLOCK * 4);
-        if (r != ESP_CODEC_DEV_OK) {
-            s.st.io_errors++;
-            memset(s.rx, 0, BLOCK * 4);
-            vTaskDelay(pdMS_TO_TICKS(10));
+        if (s.mic_open) {
+            int r = esp_codec_dev_read(s.mic, s.rx, BLOCK * 4);
+            if (r != ESP_CODEC_DEV_OK) {
+                s.st.io_errors++;
+                memset(s.rx, 0, BLOCK * 4);
+                vTaskDelay(pdMS_TO_TICKS(10));
+            }
+        } else {
+            memset(s.rx, 0, BLOCK * 4);              /* speaker only: the write below paces the loop */
         }
         process_mic();
         mix_block();
         if (esp_codec_dev_write(s.spk, s.tx, BLOCK * 4) != ESP_CODEC_DEV_OK) {
             s.st.io_errors++;
+            vTaskDelay(pdMS_TO_TICKS(10));
         }
     }
     xSemaphoreGive(s.done);
     vTaskDelete(NULL);
 }
 
-static bool open_devices(void)
+/* Same format both ways: the two codecs share one I2S clock. */
+static esp_codec_dev_sample_info_t s_fs = {
+    .bits_per_sample = 16, .channel = 2, .channel_mask = 0, .sample_rate = AUDIO_I2S_RATE,
+};
+
+/* The ES7210 microphone ADC (I2C 0x40) sometimes does not answer right after
+ * power-up / while the touch chip is polled (seen when a game started audio at
+ * boot: "ES7210 open fail", then a BSP assert). So: probe it first, with the
+ * display lock held (the LVGL task polls touch on the same bus), and retry.
+ * The BSP has no "delete" for codec devices: create them once per boot. */
+static bool create_mic(int tries)
+{
+    for (int i = 0; i < tries && !s.mic; i++) {
+        if (i) {
+            vTaskDelay(pdMS_TO_TICKS(200));
+        }
+        tab5_lock(-1);
+        bool there = i2c_master_probe(bsp_i2c_get_handle(), 0x40, 50) == ESP_OK;
+        if (there) {
+            s.mic = bsp_audio_codec_microphone_init();
+        }
+        tab5_unlock();
+        if (!s.mic) {
+            ESP_LOGW(TAG, "microphone ADC (ES7210) %s, try %d of %d", there ? "init failed" : "not answering",
+                     i + 1, tries);
+        }
+    }
+    return s.mic != NULL;
+}
+
+static bool open_mic(int tries)
+{
+    if (!create_mic(tries)) {
+        return false;
+    }
+    for (int i = 0; i < tries; i++) {
+        if (i) {
+            vTaskDelay(pdMS_TO_TICKS(200));
+        }
+        tab5_lock(-1);
+        int r = esp_codec_dev_open(s.mic, &s_fs);
+        tab5_unlock();
+        if (r == ESP_CODEC_DEV_OK) {
+            esp_codec_dev_set_in_gain(s.mic, s.gain_db);
+            s.mic_open = true;
+            return true;
+        }
+        ESP_LOGW(TAG, "microphone open failed, try %d of %d", i + 1, tries);
+    }
+    return false;
+}
+
+static bool open_speaker(void)
 {
     if (!s.spk) {
-        /* The BSP has no "delete" for these: create them once per boot, then only
-         * open/close them. */
+        tab5_lock(-1);
         s.spk = bsp_audio_codec_speaker_init();
-        s.mic = bsp_audio_codec_microphone_init();
-        if (!s.spk || !s.mic) {
-            ESP_LOGE(TAG, "codec init failed (speaker %p, microphone %p)", s.spk, s.mic);
+        tab5_unlock();
+        if (!s.spk) {
+            ESP_LOGE(TAG, "speaker codec (ES8388) init failed");
             return false;
         }
     } else {
         bsp_feature_enable(BSP_FEATURE_SPEAKER, true);      /* amplifier on */
     }
-    /* Same format both ways: the two codecs share one I2S clock. */
-    esp_codec_dev_sample_info_t fs = {
-        .bits_per_sample = 16, .channel = 2, .channel_mask = 0, .sample_rate = AUDIO_I2S_RATE,
-    };
-    if (esp_codec_dev_open(s.spk, &fs) != ESP_CODEC_DEV_OK) {
+    tab5_lock(-1);
+    int r = esp_codec_dev_open(s.spk, &s_fs);
+    tab5_unlock();
+    if (r != ESP_CODEC_DEV_OK) {
         ESP_LOGE(TAG, "speaker open failed");
-        return false;
-    }
-    if (esp_codec_dev_open(s.mic, &fs) != ESP_CODEC_DEV_OK) {
-        ESP_LOGE(TAG, "microphone open failed");
-        esp_codec_dev_close(s.spk);
+        bsp_feature_enable(BSP_FEATURE_SPEAKER, false);
         return false;
     }
     esp_codec_dev_set_out_vol(s.spk, s.volume);
-    esp_codec_dev_set_in_gain(s.mic, s.gain_db);
     return true;
 }
 
-esp_err_t tab5_audio_start(void)
+static void close_devices(void)
+{
+    if (s.mic_open) {
+        esp_codec_dev_close(s.mic);
+        s.mic_open = false;
+    }
+    esp_codec_dev_close(s.spk);
+    bsp_feature_enable(BSP_FEATURE_SPEAKER, false);      /* amplifier off */
+}
+
+static bool start_task(void)
+{
+    s.quit = false;
+    if (xTaskCreatePinnedToCore(audio_task, "tab5_audio", 4096, NULL, 7, NULL, 1) != pdPASS) {
+        return false;
+    }
+    s.running = true;
+    return true;
+}
+
+static void stop_task(void)
+{
+    s.quit = true;
+    xSemaphoreTake(s.done, portMAX_DELAY);
+    s.running = false;
+}
+
+static esp_err_t start_common(bool need_mic)
 {
     xSemaphoreTake(s.ref_mtx, portMAX_DELAY);
-    if (s.ref > 0) {
-        s.ref++;
-        xSemaphoreGive(s.ref_mtx);
-        return ESP_OK;
-    }
     esp_err_t err = ESP_OK;
+    if (s.ref > 0) {
+        if (need_mic && !s.mic_open) {
+            /* running speaker-only: add the microphones (task paused meanwhile) */
+            stop_task();
+            bool ok = open_mic(3);
+            if (!start_task()) {
+                err = ESP_ERR_NO_MEM;
+            } else if (!ok) {
+                err = ESP_ERR_NOT_FOUND;
+            }
+        }
+        if (err == ESP_OK) {
+            s.ref++;
+        }
+        xSemaphoreGive(s.ref_mtx);
+        return err;
+    }
     if (!s.real.buf) {
         /* Kept for the whole boot: a reader in another task may still look at
          * them right after the last stop(). 2 x 64 KB of PSRAM. */
@@ -404,36 +496,45 @@ esp_err_t tab5_audio_start(void)
     }
     if (!s.real.buf || !s.out.buf || !s.rx || !s.tx || !s.mix) {
         err = ESP_ERR_NO_MEM;
-    } else if (!open_devices()) {
+    } else if (!open_speaker()) {
         err = ESP_FAIL;
+    } else if (!open_mic(need_mic ? 3 : 1) && need_mic) {
+        ESP_LOGE(TAG, "microphones not available (ES7210 did not answer)");
+        close_devices();
+        err = ESP_ERR_NOT_FOUND;
     } else {
         memset(s.hist, 0, sizeof(s.hist));
         s.hp = s.phase = 0;
         s.dc_x = s.dc_y = 0;
-        s.quit = false;
         s.st.blocks = 0;
-        if (xTaskCreatePinnedToCore(audio_task, "tab5_audio", 4096, NULL, 7, NULL, 1) != pdPASS) {
-            esp_codec_dev_close(s.mic);
-            esp_codec_dev_close(s.spk);
+        if (!start_task()) {
+            close_devices();
             err = ESP_ERR_NO_MEM;
         } else {
-            s.running = true;
             s.ref = 1;
-            ESP_LOGI(TAG, "started: mic %d Hz mono (I2S %d Hz), volume %d, mic gain %.1f dB",
-                     TAB5_AUDIO_RATE, AUDIO_I2S_RATE, s.volume, s.gain_db);
+            ESP_LOGI(TAG, "started: %s, volume %d, mic gain %.1f dB",
+                     s.mic_open ? "speaker + microphones (16 kHz mono)" : "speaker only", s.volume, s.gain_db);
         }
     }
     xSemaphoreGive(s.ref_mtx);
     return err;
 }
 
+esp_err_t tab5_audio_start(void)
+{
+    return start_common(true);
+}
+
+esp_err_t tab5_audio_start_speaker(void)
+{
+    return start_common(false);
+}
+
 void tab5_audio_stop(void)
 {
     xSemaphoreTake(s.ref_mtx, portMAX_DELAY);
     if (s.ref > 0 && --s.ref == 0) {
-        s.quit = true;
-        xSemaphoreTake(s.done, portMAX_DELAY);
-        s.running = false;
+        stop_task();
         lock();
         for (int k = 0; k < TAB5_AUDIO_MAX_SOUNDS; k++) {
             if (s.v[k].kind != V_FREE) {
@@ -441,14 +542,13 @@ void tab5_audio_stop(void)
             }
         }
         unlock();
-        esp_codec_dev_close(s.mic);
-        esp_codec_dev_close(s.spk);
-        bsp_feature_enable(BSP_FEATURE_SPEAKER, false);      /* amplifier off */
+        close_devices();
         ESP_LOGI(TAG, "stopped");
     }
     xSemaphoreGive(s.ref_mtx);
 }
 
+bool tab5_audio_mic_ok(void) { return s.mic_open; }
 bool tab5_audio_running(void) { return s.running; }
 int audio_ref_count(void) { return s.ref; }
 
@@ -506,7 +606,7 @@ int audio_real_read(tab5_audio_mic_t *m, int16_t *buf, int max, int timeout_ms)
 void tab5_audio_set_mic_gain(float db)
 {
     s.gain_db = db < 0 ? 0 : db > 37.5f ? 37.5f : db;
-    if (s.running) {
+    if (s.running && s.mic_open) {
         esp_codec_dev_set_in_gain(s.mic, s.gain_db);
     }
 }

@@ -1,0 +1,7 @@
+# zxing-cpp keeps ~10 KB of QR version tables; put them in PSRAM so they do not
+# take internal RAM that Wi-Fi and HTTPS need (scheme
+# extram_bss: see common/tab5_core/linker.lf).
+[mapping:code_scanner_zxing_bss]
+archive: libZXing_psram.a
+entries:
+    * (extram_bss)

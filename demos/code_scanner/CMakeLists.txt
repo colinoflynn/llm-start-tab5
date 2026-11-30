@@ -14,6 +14,7 @@ idf_component_register(
     INCLUDE_DIRS "."
     REQUIRES tab5_core tab5_wifi tab5_net tab5_camera tab5_audio
     PRIV_REQUIRES esp_timer esp_driver_jpeg esp_mm
+    LDFRAGMENTS "linker.lf"
     WHOLE_ARCHIVE
 )
 
@@ -89,4 +90,9 @@ add_custom_target(code_scanner_zxing_psram DEPENDS "${_zx_psram}")
 add_dependencies(${COMPONENT_LIB} code_scanner_zxing_psram)
 target_include_directories(${COMPONENT_LIB} PRIVATE $<TARGET_PROPERTY:ZXing,INTERFACE_INCLUDE_DIRECTORIES>)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE $<TARGET_PROPERTY:ZXing,INTERFACE_COMPILE_DEFINITIONS>)
-target_link_libraries(${COMPONENT_LIB} PRIVATE "${_zx_psram}")
+# Linked as an imported library target so that the linker-script generator sees it
+# and linker.lf can move its static tables to PSRAM.
+add_library(code_scanner_zxing STATIC IMPORTED GLOBAL)
+set_target_properties(code_scanner_zxing PROPERTIES IMPORTED_LOCATION "${_zx_psram}")
+add_dependencies(code_scanner_zxing code_scanner_zxing_psram)
+target_link_libraries(${COMPONENT_LIB} PRIVATE code_scanner_zxing)

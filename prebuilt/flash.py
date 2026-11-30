@@ -5,16 +5,17 @@
     python flash.py                        # finds the Tab5 and the right image, flashes it
     python flash.py -p COM5                # pick the port yourself
     python flash.py --image FILE.bin       # flash this image (still checks the chip revision)
-    python flash.py --erase                # erase the whole flash first (also wipes saved Wi-Fi and files)
+    python flash.py --erase-settings       # also forget saved settings (Wi-Fi network, time zone, scores)
+    python flash.py --erase                # erase the whole flash first (settings AND files)
 
 ESP32-P4 chips below revision v3.0 and from v3.0 on need different firmware;
 this script asks the chip which one it is and picks the matching image from the
 same folder (tab5-tour-*-chip-v1.bin or ...-chip-v3.bin, listed in manifest.json).
 
-What it changes on the Tab5: everything up to the end of the firmware is
-replaced, including the saved Wi-Fi network (enter it again in Wi-Fi Clock).
-The files area (photos, recordings on internal storage) is not touched unless
-you use --erase. To go back to M5Stack's own firmware, see the repo README
+What it changes on the Tab5: the firmware (bootloader, partition table, app).
+Saved settings (Wi-Fi network, time zone, best scores: the "nvs" area at
+0x9000-0xEFFF) are kept unless you use --erase-settings; the files area
+(photos, recordings on internal storage) is not touched unless you use --erase. To go back to M5Stack's own firmware, see the repo README
 ("Restoring the factory firmware").
 """
 import argparse
@@ -27,6 +28,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ESPRESSIF_VID = 0x303A
+# Settings area of partitions.csv (nvs + phy_init) that a normal flash leaves alone.
+KEEP_START, KEEP_END = 0x9000, 0x10000
 
 
 def die(msg, code=1):
@@ -116,6 +119,8 @@ def main():
     ap.add_argument("--dir", default=HERE, help="folder with the images and manifest.json (default: this script's)")
     ap.add_argument("--image", help="flash this .bin instead of choosing from the folder")
     ap.add_argument("--erase", action="store_true", help="erase the whole flash first")
+    ap.add_argument("--erase-settings", action="store_true",
+                    help="also overwrite the settings area (saved Wi-Fi etc.); default keeps it")
     ap.add_argument("--yes", action="store_true", help="(kept for scripts; the script never asks)")
     a = ap.parse_args()
 
@@ -165,8 +170,24 @@ def main():
         if rc != 0:
             die("Erase failed. Unplug, plug in again and retry.")
 
-    print("\n3. Flashing (about 10-30 s). Do not unplug.")
-    rc, _ = run(["--chip", "esp32p4", "-p", port, cmd_name("write_flash"), "0x0", path], capture=False)
+    # The merged image covers 0x0 up to the end of the app, including the
+    # settings area (nvs 0x9000-0xEFFF) and phy_init (0xF000), filled with 0xFF.
+    # Unless asked, write only the parts around it so saved Wi-Fi survives.
+    parts = [("0x0", path)]
+    if not (a.erase or a.erase_settings):
+        import tempfile
+        data = open(path, "rb").read()
+        tmp = tempfile.mkdtemp(prefix="tab5-flash-")
+        head, app = os.path.join(tmp, "boot-and-table.bin"), os.path.join(tmp, "app.bin")
+        open(head, "wb").write(data[:KEEP_START])
+        open(app, "wb").write(data[KEEP_END:])
+        parts = [("0x0", head), (hex(KEEP_END), app)]
+        print("   keeping saved settings (0x%x-0x%x); --erase-settings to clear them" % (KEEP_START, KEEP_END - 1))
+    print("\n3. Flashing (about 10-40 s). Do not unplug.")
+    args = ["--chip", "esp32p4", "-p", port, cmd_name("write_flash")]
+    for off, f in parts:
+        args += [off, f]
+    rc, _ = run(args, capture=False)
     if rc != 0:
         die("Flashing failed part-way. That is not harmful: run this again. If it keeps failing: other cable, "
             "other USB port (not a hub), close other programs using the port. If the screen stays dark "

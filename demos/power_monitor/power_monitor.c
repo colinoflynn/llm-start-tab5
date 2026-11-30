@@ -454,7 +454,8 @@ __attribute__((constructor)) static void power_register(void)
 TAB5_DEMO(power_monitor,
           .title = "Power Monitor",
           .description = "Battery voltage, current and charging, live chart.",
-          .icon = LV_SYMBOL_BATTERY_FULL,
-          .order = 30,
+          .icon = LV_SYMBOL_CHARGE,
+          .order = 400,
+          .group = "Sensors and pins",
           .start = power_start,
           .stop = power_stop);

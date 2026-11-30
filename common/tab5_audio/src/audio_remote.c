@@ -114,8 +114,9 @@ static void cmd_status(void)
 {
     audio_stats_t st;
     audio_stats_take(&st, true);
-    tab5_remote_reply("running %s (users %d), mic %d Hz mono, volume %d, mic gain %.1f dB",
-                      tab5_audio_running() ? "yes" : "no", audio_ref_count(), TAB5_AUDIO_RATE,
+    tab5_remote_reply("running %s (users %d), %s, mic %d Hz mono, volume %d, mic gain %.1f dB",
+                      tab5_audio_running() ? "yes" : "no", audio_ref_count(),
+                      tab5_audio_mic_ok() ? "speaker+mics" : "speaker only", TAB5_AUDIO_RATE,
                       tab5_audio_get_volume(), tab5_audio_get_mic_gain());
     tab5_remote_reply("input: %s", tab5_audio_is_injected() ? tab5_audio_injected_name() : "real microphones");
     if (tab5_audio_running()) {

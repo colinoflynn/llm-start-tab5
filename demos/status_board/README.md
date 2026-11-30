@@ -63,17 +63,17 @@ The screen's top line says which one is in use and the address to send to.
 Send a new one from your PC (same network; replace the address with the one on the screen):
 
 ```sh
-curl -X POST --data-binary @my_board.local.json http://192.168.1.6/config   # send + save
-curl http://192.168.1.6/config                                              # what is in use (header values shown as ***)
-curl http://192.168.1.6/api/tiles                                           # current values, as JSON
-curl -X DELETE http://192.168.1.6/config                                    # back to the default
+curl -X POST --data-binary @my_board.local.json http://192.168.1.50/config   # send + save
+curl http://192.168.1.50/config                                              # what is in use (header values shown as ***)
+curl http://192.168.1.50/api/tiles                                           # current values, as JSON
+curl -X DELETE http://192.168.1.50/config                                    # back to the default
 ```
 
 or with the small Python script in this folder (standard library only):
 
 ```sh
-python push_config.py 192.168.1.6 my_board.local.json
-python push_config.py 192.168.1.6 --tiles
+python push_config.py 192.168.1.50 my_board.local.json
+python push_config.py 192.168.1.50 --tiles
 ```
 
 If something in the file is wrong the Tab5 answers with what (e.g. `tile 2 needs a "url"`)

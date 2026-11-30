@@ -263,6 +263,7 @@ TAB5_DEMO(sys_info,
           .title = "System Info",
           .description = "Chip, memory, board variant, flash layout, speed test.",
           .icon = LV_SYMBOL_SETTINGS,
-          .order = 90,
+          .order = 520,
+          .group = "Board and files",
           .start = sys_info_start,
           .stop = sys_info_stop);

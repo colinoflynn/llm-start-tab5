@@ -36,7 +36,8 @@
 
 static const char *TAG = "tab5_fs";
 
-#define CHUNK 4096
+#define CHUNK 4096                         /* downloads (fs get) */
+#define IN_CHUNK TAB5_REMOTE_UPLOAD_CHUNK  /* uploads: below the USB receive buffer, acked */
 #define PUT_TIMEOUT_MS 5000
 
 static bool s_remote_holds_sd;   /* "fs sd mount" was sent */
@@ -247,12 +248,12 @@ static void fs_put(char *path, long size)
         tab5_remote_reply("error cannot create %s (%s)", part, strerror(errno));
         goto out;
     }
-    tab5_remote_reply("ready %d", CHUNK);
+    tab5_remote_reply("ready %d", IN_CHUNK);
     uint32_t crc = 0;
     long got = 0;
     bool ok = true;
     while (got < size) {
-        size_t want = size - got > CHUNK ? CHUNK : (size_t)(size - got);
+        size_t want = size - got > IN_CHUNK ? IN_CHUNK : (size_t)(size - got);
         size_t have = 0;
         while (have < want) {
             int r = usb_serial_jtag_read_bytes(buf + have, want - have, pdMS_TO_TICKS(PUT_TIMEOUT_MS));

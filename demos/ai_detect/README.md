@@ -76,8 +76,8 @@ car, dog, bottle, chair, ...) works on this board but is **not included**:
   ship it in anything.
 - **Speed on this board**: 0.6 s per picture at 320x320, 2.45 s at 640x640 (the
   small models above take ~0.1 s).
-- **Size**: 2.99 MB per model file, too big to compile into the shared 8 MB app
-  together with everything else: it needs its own flash partition.
+- **Size**: 2.99 MB per model file, would fit in the 12 MB app partition, but makes every
+  build and flash slower (or give it its own partition).
 
 To add it in your own copy: add `espressif/coco_detect: "==0.4.2"` to
 `idf_component.yml`; in `sdkconfig.defaults` add

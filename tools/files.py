@@ -2,7 +2,7 @@
 """Copy files between the PC and the Tab5 over the USB cable.
 
 No need to take the microSD card out. Paths on the Tab5 start with /sdcard
-(the microSD card) or /storage (7.9 MB of internal flash that is always there).
+(the microSD card) or /storage (3.9 MB of internal flash that is always there).
 
     python tools/files.py info                         # what storage there is, free space
     python tools/files.py ls /sdcard                   # list a folder

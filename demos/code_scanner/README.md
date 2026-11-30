@@ -102,7 +102,7 @@ A "[TEST PICTURE]" note shows in the preview while a test picture replaces the c
   `CMakeLists.txt` on the first build (checked against a fixed SHA-256) and patched
   in the build folder: no copy of it lives in this repo. Offline:
   `idf.py ... -DZXING_CPP_TARBALL=/path/zxing-cpp-3.2.0.tar.gz`.
-- It needs C++ exceptions (`CONFIG_COMPILER_CXX_EXCEPTIONS=y`, in `sdkconfig.defaults`).
+- It needs C++ exceptions (`CONFIG_COMPILER_CXX_EXCEPTIONS=y`, in the repo's `sdkconfig.defaults`).
 - Memory: zxing-cpp makes many small, short-lived allocations, which would normally go
   to the scarce internal RAM that Wi-Fi needs. `CMakeLists.txt` therefore links a copy of
   the library whose `operator new/delete` are renamed to functions in `scan_decode.cpp`

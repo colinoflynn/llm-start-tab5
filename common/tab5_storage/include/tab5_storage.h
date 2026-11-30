@@ -4,7 +4,7 @@
  * Two places, both used with plain C file calls (fopen, fprintf, fread,
  * opendir, stat, unlink, ...):
  *
- *   /storage   internal flash (7.9 MB, the "storage" partition). Always there.
+ *   /storage   internal flash (3.9 MB, the "storage" partition). Always there.
  *              Formatted automatically the first time it is used. Wear-levelled,
  *              so writing a small file now and then is fine. Survives reboots and
  *              re-flashing the firmware (but not `idf.py erase-flash`).

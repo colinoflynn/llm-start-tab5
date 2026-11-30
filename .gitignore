@@ -9,6 +9,7 @@ sdkconfig.old
 # Local, never committed: Wi-Fi password, machine-specific build options
 wifi_secrets.h
 sdkconfig.local
+tab5.local
 
 # Tools
 __pycache__/
@@ -17,3 +18,6 @@ shots/
 .vscode/
 .idea/
 .DS_Store
+.venv/
+release/
+selftest-out/

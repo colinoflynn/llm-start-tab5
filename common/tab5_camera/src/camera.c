@@ -37,7 +37,7 @@
 #include "cam_internal.h"
 
 #if !CONFIG_CAMERA_SC202CS || !CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER
-#error "tab5_camera: add the lines of common/tab5_camera/sdkconfig.camera to your demo's sdkconfig.defaults, then delete the build folder (idf.py fullclean)"
+#error "tab5_camera: the camera lines of the repo sdkconfig.defaults are missing from this build: delete the build folder (idf.py fullclean) and build again"
 #endif
 
 static const char *TAG = "tab5_camera";
@@ -386,7 +386,7 @@ static esp_err_t select_mode(tab5_cam_mode_t mode)
         }
     }
     if (best < 0) {
-        ESP_LOGE(TAG, "sensor mode %dx%d not available (enable it in sdkconfig, see sdkconfig.camera)",
+        ESP_LOGE(TAG, "sensor mode %dx%d not available (enable it in sdkconfig, see the camera section of the repo sdkconfig.defaults)",
                  k_modes[mode].w, k_modes[mode].h);
         return ESP_ERR_NOT_SUPPORTED;
     }
@@ -695,7 +695,7 @@ esp_err_t tab5_camera_inject_jpeg(const uint8_t *jpg, size_t len, bool upright)
                 free(px);
                 return ESP_ERR_NO_MEM;
             }
-            esp_err_t e = tab5_camera_ppa(px, w, h, t, ow, oh, irot, mx, my);
+            esp_err_t e = cam_ppa_private(px, w, h, t, ow, oh, irot, mx, my);   /* see img.c */
             free(px);
             if (e != ESP_OK) {
                 free(t);

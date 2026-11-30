@@ -579,6 +579,7 @@ TAB5_DEMO(ai_detect,
           .title = "AI Detect",
           .description = "On-device neural networks find people, faces, cats.",
           .icon = LV_SYMBOL_EYE_OPEN,
-          .order = 61,
+          .order = 120,
+          .group = "Camera and AI",
           .start = ad_start,
           .stop = ad_stop);

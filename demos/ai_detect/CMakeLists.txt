@@ -5,5 +5,6 @@ idf_component_register(
     INCLUDE_DIRS "."
     REQUIRES tab5_core tab5_net tab5_wifi tab5_camera
     PRIV_REQUIRES esp_timer nvs_flash
+    LDFRAGMENTS "linker.lf"
     WHOLE_ARCHIVE
 )

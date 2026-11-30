@@ -131,7 +131,9 @@ Files:
   Flashing the wrong one does no damage; the Tab5 just will not start
   ("unsupported chip revision" in its log). Flash the other one.
 
-Saved Wi-Fi is erased by flashing; enter it again in the Wi-Fi Clock demo.
+flash.py keeps the saved settings (Wi-Fi network, time zone) by not writing
+0x9000-0xFFFF; `python flash.py --erase-settings` clears them. Flashing the
+whole .bin by hand at 0x0 (as above) erases them.
 Source and documentation: {repo_url}
 """
 

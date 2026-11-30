@@ -1,0 +1,4 @@
+# ESP32-P4 chip revision v3.x (newer Tab5 units). Selected by cmake/tab5.cmake
+# (TAB5_CHIP_REV=v3). Firmware for v3 does not boot on v1 chips and vice versa.
+# CONFIG_ESP32P4_SELECTS_REV_LESS_V3 is not set
+CONFIG_ESP32P4_REV_MIN_300=y

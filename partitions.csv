@@ -1,10 +1,11 @@
 # Tab5 starter partition table (16 MB flash). Shared by the tour and every demo.
-# factory: the firmware, 8 MB (the tour is about 2 MB today; room for ~20 demos
-#          including small AI models compiled in).
-# storage: 7.9 MB FAT data area for assets and models (images, sounds, model
-#          files). Not formatted or used by the framework yet.
+# factory: the firmware, 12 MB. The full tour with every demo is about 8 MB
+#          (the AI models of ai_detect alone are ~4 MB), so there is room to grow.
+# storage: ~3.9 MB FAT data area mounted at /storage by common/tab5_storage
+#          (photos, recordings, settings; one folder per demo).
+# Changing this table erases what is in /storage the next time it is flashed.
 # Name,   Type, SubType, Offset,   Size,     Flags
 nvs,      data, nvs,     0x9000,   0x6000,
 phy_init, data, phy,     0xf000,   0x1000,
-factory,  app,  factory, 0x10000,  0x800000,
-storage,  data, fat,     0x810000, 0x7f0000,
+factory,  app,  factory, 0x10000,  0xC00000,
+storage,  data, fat,     0xC10000, 0x3F0000,

@@ -17,6 +17,8 @@
 #include "esp_lcd_touch.h"
 #include "driver/i2c_master.h"
 #include "esp_lvgl_port.h"
+#include "esp_io_expander.h"
+#include "freertos/semphr.h"
 #include "bsp/esp-bsp.h"
 #include "bsp/display.h"
 #include "bsp/touch.h"
@@ -24,6 +26,12 @@
 #include "tab5_internal.h"
 
 static const char *TAG = "tab5_board";
+
+#if CONFIG_TAB5_DRAW_BUF_DOUBLE
+#define DRAW_BUF_DOUBLE true
+#else
+#define DRAW_BUF_DOUBLE false
+#endif
 
 static lv_display_t *s_disp;
 static lv_indev_t *s_indev;
@@ -127,24 +135,128 @@ int tab5_touch_read(tab5_touch_point_t *points, int max)
 
 /* ---- display -------------------------------------------------------------- */
 
-/* The BSP picks a slower DSI lane rate for the ST7121 panel variant inside
- * bsp_display_start(); we mirror that check here (same probe as the BSP:
- * the ST712x touch chip at I2C 0x55 reports firmware version 1 on ST7121). */
-static bool board_is_st7121(void)
+/* Which Tab5 variant is this? Same probe as the BSP's own (static) detection:
+ * the ST712x touch chip at I2C 0x55 reports firmware 1 on the ST7121 panel
+ * (board version 3) and 3 on the ST7123 panel (version 2); a GT911 touch chip
+ * at 0x14/0x5D means the ILI9881C panel (version 1). The panel and touch power
+ * must be on. The BSP also uses a slower DSI lane rate on the ST7121 variant. */
+static int s_board_version;
+
+static int board_detect(void)
 {
     i2c_master_bus_handle_t bus = bsp_i2c_get_handle();
-    if (i2c_master_probe(bus, 0x55, 100) != ESP_OK) {
+    if (i2c_master_probe(bus, 0x55, 100) == ESP_OK) {
+        i2c_master_dev_handle_t dev;
+        i2c_device_config_t cfg = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = 0x55, .scl_speed_hz = 100000 };
+        if (i2c_master_bus_add_device(bus, &cfg, &dev) != ESP_OK) {
+            return 0;
+        }
+        uint8_t reg[2] = { 0, 0 }, ver = 0;
+        esp_err_t err = i2c_master_transmit_receive(dev, reg, 2, &ver, 1, 100);
+        i2c_master_bus_rm_device(dev);
+        if (err != ESP_OK) {
+            return 0;
+        }
+        return ver == 1 ? 3 : ver == 3 ? 2 : 0;
+    }
+    if (i2c_master_probe(bus, 0x14, 50) == ESP_OK || i2c_master_probe(bus, 0x5D, 50) == ESP_OK) {
+        return 1;
+    }
+    return 0;
+}
+
+int tab5_board_version(void)
+{
+    return s_board_version;
+}
+
+const char *tab5_board_panel_name(void)
+{
+    switch (s_board_version) {
+    case 1:  return "ILI9881C panel, GT911 touch";
+    case 2:  return "ST7123 panel, ST7123 touch";
+    case 3:  return "ST7121 panel, ST712x touch";
+    default: return "unknown";
+    }
+}
+
+/* Battery charger: M5Stack's factory firmware drives CHG_EN (IO expander 1 at
+ * 0x44, pin 7) high at start-up, push-pull. Without this a fitted battery may
+ * never charge under our firmware. UNVERIFIED on the bench (no battery fitted).
+ * The PI4IOE5V6408 needs the pin as output AND push-pull mode, or it floats. */
+static void charger_enable(void)
+{
+    esp_io_expander_handle_t e1 = bsp_io_expander1_init();
+    if (!e1) {
+        ESP_LOGW(TAG, "IO expander 1 not found: charger pin left alone");
+        return;
+    }
+    esp_err_t err = esp_io_expander_set_dir(e1, IO_EXPANDER_PIN_NUM_7, IO_EXPANDER_OUTPUT);
+    err |= esp_io_expander_set_level(e1, IO_EXPANDER_PIN_NUM_7, 1);
+    err |= esp_io_expander_set_output_mode(e1, IO_EXPANDER_PIN_NUM_7, IO_EXPANDER_OUTPUT_MODE_PUSH_PULL);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "could not set CHG_EN (battery charging may stay off)");
+    }
+}
+
+/* ---- frame timing (vsync) ----------------------------------------------------- */
+
+/* esp_lcd_dpi_panel_register_event_callbacks() replaces ALL callbacks, and
+ * esp_lvgl_port registers on_color_trans_done (LVGL's flush-ready). So the
+ * framework registers both itself: flush-ready forwarded to LVGL, and
+ * on_refresh_done (one per frame the panel scans out) for the vsync API. */
+static SemaphoreHandle_t s_vsync_sem;
+static volatile uint32_t s_frames;
+static volatile int64_t s_frame_t0_us;      /* time of frame s_frame_n0 */
+static volatile uint32_t s_frame_n0;
+static volatile uint32_t s_rate_frames;     /* frames counted in the last ~1 s window */
+static volatile uint32_t s_rate_us;          /* ...and how long that window was */
+
+static bool on_trans_done(esp_lcd_panel_handle_t panel, esp_lcd_dpi_panel_event_data_t *edata, void *ctx)
+{
+    lv_display_flush_ready((lv_display_t *)ctx);
+    return false;
+}
+
+static bool on_refresh_done(esp_lcd_panel_handle_t panel, esp_lcd_dpi_panel_event_data_t *edata, void *ctx)
+{
+    BaseType_t woken = pdFALSE;
+    uint32_t n = ++s_frames;
+    int64_t now = esp_timer_get_time();
+    if (s_frame_n0 == 0) {
+        s_frame_n0 = n;
+        s_frame_t0_us = now;
+    } else if (now - s_frame_t0_us >= 1000000) {      /* update the rate about once a second */
+        /* integers only: no floating point in interrupt handlers on this chip */
+        s_rate_frames = n - s_frame_n0;
+        s_rate_us = (uint32_t)(now - s_frame_t0_us);
+        s_frame_n0 = n;
+        s_frame_t0_us = now;
+    }
+    if (s_vsync_sem) {
+        xSemaphoreGiveFromISR(s_vsync_sem, &woken);
+    }
+    return woken == pdTRUE;
+}
+
+float tab5_display_refresh_hz(void)
+{
+    uint32_t f = s_rate_frames, us = s_rate_us;
+    return us ? (float)f * 1e6f / (float)us : 0.0f;
+}
+
+uint32_t tab5_display_frame_count(void)
+{
+    return s_frames;
+}
+
+bool tab5_display_wait_vsync(int timeout_ms)
+{
+    if (!s_vsync_sem) {
         return false;
     }
-    i2c_master_dev_handle_t dev;
-    i2c_device_config_t cfg = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = 0x55, .scl_speed_hz = 100000 };
-    if (i2c_master_bus_add_device(bus, &cfg, &dev) != ESP_OK) {
-        return false;
-    }
-    uint8_t reg[2] = { 0, 0 }, ver = 0;
-    esp_err_t err = i2c_master_transmit_receive(dev, reg, 2, &ver, 1, 100);
-    i2c_master_bus_rm_device(dev);
-    return err == ESP_OK && ver == 1;
+    xSemaphoreTake(s_vsync_sem, 0);           /* forget a frame that ended before the call */
+    return xSemaphoreTake(s_vsync_sem, timeout_ms < 0 ? portMAX_DELAY : pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
 }
 
 esp_err_t tab5_board_start(void)
@@ -165,8 +277,10 @@ esp_err_t tab5_board_start(void)
     bsp_feature_enable(BSP_FEATURE_LCD, true);
     bsp_feature_enable(BSP_FEATURE_TOUCH, true);
     vTaskDelay(pdMS_TO_TICKS(500));
-    bool st7121 = board_is_st7121();
-    ESP_LOGI(TAG, "panel variant: %s", st7121 ? "ST7121 (DSI 965 Mbps)" : "ILI9881C or ST7123");
+    s_board_version = board_detect();
+    bool st7121 = s_board_version == 3;
+    ESP_LOGI(TAG, "board version %d: %s", s_board_version, tab5_board_panel_name());
+    charger_enable();
 
     /* bsp_display_new_with_handles() runs the BSP's own board-variant detection
      * (ILI9881C+GT911 / ST7123 / ST7121) and picks the right panel driver. */
@@ -182,7 +296,7 @@ esp_err_t tab5_board_start(void)
         .io_handle = h.io,
         .panel_handle = h.panel,
         .buffer_size = TAB5_SCREEN_W * CONFIG_TAB5_DRAW_BUF_LINES,
-        .double_buffer = true,
+        .double_buffer = DRAW_BUF_DOUBLE,
         .hres = TAB5_SCREEN_W,
         .vres = TAB5_SCREEN_H,
         .monochrome = false,
@@ -193,6 +307,12 @@ esp_err_t tab5_board_start(void)
     const lvgl_port_display_dsi_cfg_t dsi_cfg = { .flags = { .avoid_tearing = false } };
     s_disp = lvgl_port_add_disp_dsi(&lv_cfg, &dsi_cfg);
     ESP_RETURN_ON_FALSE(s_disp, ESP_FAIL, TAG, "LVGL display add failed");
+    s_vsync_sem = xSemaphoreCreateBinary();
+    const esp_lcd_dpi_panel_event_callbacks_t cbs = {
+        .on_color_trans_done = on_trans_done,
+        .on_refresh_done = on_refresh_done,
+    };
+    ESP_RETURN_ON_ERROR(esp_lcd_dpi_panel_register_event_callbacks(s_panel, &cbs, s_disp), TAG, "panel callbacks");
 
     ESP_RETURN_ON_ERROR(bsp_touch_new(NULL, &s_touch), TAG, "touch init failed");
 
@@ -203,9 +323,14 @@ esp_err_t tab5_board_start(void)
     lv_indev_set_display(s_indev, s_disp);
     lvgl_port_unlock();
 
-    ESP_LOGI(TAG, "display %dx%d, draw buffers 2 x %d lines, touch ready",
-             TAB5_SCREEN_W, TAB5_SCREEN_H, CONFIG_TAB5_DRAW_BUF_LINES);
+    ESP_LOGI(TAG, "display %dx%d, draw buffer%s %d lines, touch ready",
+             TAB5_SCREEN_W, TAB5_SCREEN_H, DRAW_BUF_DOUBLE ? "s 2 x" : "", CONFIG_TAB5_DRAW_BUF_LINES);
     return ESP_OK;
+}
+
+uint16_t *tab5_display_framebuffer(void)
+{
+    return tab5_board_framebuffer();
 }
 
 void *tab5_board_framebuffer(void)

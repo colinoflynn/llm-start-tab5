@@ -53,6 +53,12 @@ esp_err_t tab5_wifi_connect(int timeout_ms);
 esp_err_t tab5_wifi_connect_to(const char *ssid, const char *password, bool save, int timeout_ms);
 
 tab5_wifi_state_t tab5_wifi_state(void);
+/* Has the Wi-Fi chip been started (powered, linked over SDIO, esp_wifi_init done)?
+ * Until then esp_wifi_* / esp_hosted_* calls must not be made. Never starts it. */
+bool tab5_wifi_started(void);
+/* Firmware of the ESP32-C6 Wi-Fi chip, e.g. "ESP-Hosted 1.4.1"; "" before
+ * tab5_wifi_started() or if the chip did not say. */
+const char *tab5_wifi_coprocessor_version(void);
 const char *tab5_wifi_state_name(tab5_wifi_state_t s);
 bool tab5_wifi_has_credentials(void);
 /* Forget the credentials saved on the Tab5 (wifi_secrets.h still applies). */

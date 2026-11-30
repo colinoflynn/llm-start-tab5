@@ -10,9 +10,8 @@ Full API with comments: [`include/tab5_camera.h`](include/tab5_camera.h).
 ## Using it in a demo
 
 1. `CMakeLists.txt` of your demo: `REQUIRES tab5_core tab5_camera`.
-2. Copy the lines of [`sdkconfig.camera`](sdkconfig.camera) into your demo's
-   `sdkconfig.defaults` (camera driver options; without them the build stops with
-   a message pointing here). Delete the build folder after adding them.
+2. Nothing else to configure: the camera driver options are in the repo's
+   `sdkconfig.defaults` (camera section), so every build has them.
 3. Code:
 
 ```c
@@ -102,7 +101,7 @@ fight with LVGL over the same pixels.
   installed until reboot; while running, the helper's tasks have their stacks in
   PSRAM. Keep it that way: HTTPS needs ~40 KB of internal RAM, and on the bench
   HTTPS requests failed while a camera demo had pushed free internal RAM below ~80 KB.
-  `sdkconfig.camera` moves the ISP control task's 16 KB stack to PSRAM for this reason.
+  The root `sdkconfig.defaults` moves the ISP control task's 16 KB stack to PSRAM for this reason.
 
 ## Orientation (check this once with a real scene)
 
@@ -110,7 +109,7 @@ The camera is mounted sideways relative to the portrait screen. Default: rotate
 270 degrees counter-clockwise, no mirror (the BSP's `BSP_CAMERA_ROTATION`).
 Not yet checked against a real scene (the bench was dark). To change it:
 
-- one line in `sdkconfig.defaults` (then delete the build folder):
+- one line in the repo `sdkconfig.defaults` or `sdkconfig.local` (then delete the build folder):
   `CONFIG_TAB5_CAMERA_ROTATION=90`, `CONFIG_TAB5_CAMERA_MIRROR_X=y`;
 - or without rebuilding: `python tools/camera.py orient 90 1 0 --save` (stored on
   the Tab5, wins over the build setting; `orient reset` forgets it);

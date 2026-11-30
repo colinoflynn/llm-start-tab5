@@ -349,6 +349,7 @@ TAB5_DEMO(web_remote,
           .title = "Web Remote",
           .description = "The Tab5 serves a web page and JSON API: script it from your PC.",
           .icon = LV_SYMBOL_UPLOAD,
-          .order = 11,
+          .order = 320,
+          .group = "Internet",
           .start = web_remote_start,
           .stop = web_remote_stop);

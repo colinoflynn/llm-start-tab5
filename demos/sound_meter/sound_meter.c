@@ -18,6 +18,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "tab5.h"
@@ -60,7 +61,7 @@ static struct {
     int cand_age;                 /* sub-blocks since a candidate, -1 = none */
     float cand_db;
     int refractory;
-} s;
+} s EXT_RAM_BSS_ATTR;   /* 6 KB: in PSRAM, internal RAM is for Wi-Fi/TLS */
 
 static uint16_t rgb(int r, int g, int b)
 {
@@ -389,5 +390,7 @@ TAB5_DEMO(sound_meter,
           .title = "Sound Meter",
           .description = "Level in dB, spectrum, spectrogram and a clap counter.",
           .icon = LV_SYMBOL_AUDIO,
+          .order = 200,
+          .group = "Sound",
           .start = meter_start,
           .stop = meter_stop);

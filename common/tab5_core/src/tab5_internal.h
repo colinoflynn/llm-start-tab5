@@ -11,3 +11,4 @@ void tab5_remote_start(void);
 void tab5_rtc_init(void);                     /* sets the system clock from the RTC if valid */
 void tab5_demo_sort(void);
 void tab5_tz_init(void);
+int tab5_remote_command_count(int *max);     /* registered commands; *max = table size */

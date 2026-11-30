@@ -76,11 +76,13 @@ tab5_demo_t *tab5_demo_find(const char *name)
 
 void tab5_log_heap(const char *label)
 {
-    ESP_LOGI("tab5_heap", "%s: internal free %u (min %u, largest block %u), psram free %u",
+    ESP_LOGI("tab5_heap", "%s: internal free %u (min %u, largest block %u), dma free %u (largest %u), psram free %u",
              label,
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }
 
@@ -165,7 +167,19 @@ static void build_menu(void)
     lv_obj_set_flex_flow(list, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_scroll_dir(list, LV_DIR_VER);
 
+    const char *last_group = "";
     for (tab5_demo_t *d = s_demos; d; d = d->next) {
+        const char *group = d->group ? d->group : "Your demos";
+        if (strcmp(group, last_group) != 0) {
+            last_group = group;
+            lv_obj_t *h = lv_label_create(list);
+            lv_label_set_text(h, group);
+            lv_obj_set_width(h, lv_pct(100));
+            lv_obj_set_style_text_font(h, &lv_font_montserrat_24, 0);
+            lv_obj_set_style_text_color(h, lv_color_hex(COLOR_ACCENT), 0);
+            lv_obj_set_style_pad_top(h, d == s_demos ? 0 : 12, 0);
+            lv_obj_add_flag(h, LV_OBJ_FLAG_FLEX_IN_NEW_TRACK);
+        }
         lv_obj_t *tile = lv_obj_create(list);
         lv_obj_set_size(tile, 340, 230);
         lv_obj_set_style_bg_color(tile, lv_color_hex(COLOR_TILE), 0);
@@ -314,6 +328,10 @@ void tab5_app_on_start(void (*fn)(void))
 {
     if (s_nhooks < MAX_HOOKS) {
         s_hooks[s_nhooks++] = fn;
+    } else {
+        /* runs in a constructor, before logging is fully up: still printed at boot */
+        ESP_EARLY_LOGW(TAG, "start-up hook table full (%d): hook %p not added; raise MAX_HOOKS in app.c",
+                       MAX_HOOKS, fn);
     }
 }
 
@@ -322,6 +340,10 @@ static void hooks_task(void *arg)
     for (int i = 0; i < s_nhooks; i++) {
         s_hooks[i]();
     }
+    int max_cmds;
+    int ncmds = tab5_remote_command_count(&max_cmds);
+    ESP_LOGI(TAG, "start-up hooks done: %d of %d hook slots, %d of %d remote commands", s_nhooks, MAX_HOOKS,
+             ncmds, max_cmds);
     vTaskDelete(NULL);
 }
 

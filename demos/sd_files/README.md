@@ -3,7 +3,7 @@
 A file browser for the Tab5's two storage places:
 
 - **SD card** (`/sdcard`): a microSD card in the slot, FAT32-formatted.
-- **Internal** (`/storage`): 7.8 MB of the Tab5's own flash memory, always there.
+- **Internal** (`/storage`): 3.8 MB of the Tab5's own flash memory, always there.
 
 It shows folders and file sizes, how full each storage is, opens text files and
 pictures (PNG, and JPEG decoded by the ESP32-P4's built-in JPEG hardware), and

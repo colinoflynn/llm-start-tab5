@@ -13,27 +13,27 @@ You can call the same API from a terminal, a script or your CI.
 
 ## The JSON API
 
-Replace `192.168.1.6` with the address on the Tab5's screen.
+Replace `192.168.1.50` with the address on the Tab5's screen.
 
 ```sh
 # read everything
-curl http://192.168.1.6/api/state
-# {"uptime_s":19,"free_internal":141543,"free_psram":29954976,"rssi":-51,"ip":"192.168.1.6",
+curl http://192.168.1.50/api/state
+# {"uptime_s":19,"free_internal":141543,"free_psram":29954976,"rssi":-51,"ip":"192.168.1.50",
 #  "text":"Hello!","color":"#1c2733","web_presses":0,"tablet_presses":0,
 #  "sensors":{"tilt_x":-0.032,"tilt_y":0.033,"accel_z_g":0.996}}
 
 # show a message (both fields optional; colour as #rrggbb)
-curl -X POST http://192.168.1.6/api/message -d '{"text":"Build passed","color":"#1f8a4c"}'
+curl -X POST http://192.168.1.50/api/message -d '{"text":"Build passed","color":"#1f8a4c"}'
 
 # press the button on the Tab5's screen
-curl -X POST http://192.168.1.6/api/press
+curl -X POST http://192.168.1.50/api/press
 ```
 
 From Python (standard library only):
 
 ```python
 import json, urllib.request
-req = urllib.request.Request("http://192.168.1.6/api/message", method="POST",
+req = urllib.request.Request("http://192.168.1.50/api/message", method="POST",
                              data=json.dumps({"text": "Deploy done", "color": "#2a6fb0"}).encode())
 print(json.load(urllib.request.urlopen(req)))
 ```

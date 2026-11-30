@@ -29,3 +29,5 @@ size_t cam_align_up(size_t n);
 /* Preview registry (status fps). */
 float cam_preview_best_fps(void);
 
+esp_err_t cam_ppa_private(const uint16_t *src, int src_w, int src_h, uint16_t *dst, int dst_w, int dst_h,
+                          int rotation, bool mirror_x, bool mirror_y);

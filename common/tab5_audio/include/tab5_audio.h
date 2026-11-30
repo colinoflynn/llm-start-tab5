@@ -56,6 +56,12 @@ extern "C" {
  * one more user. Takes ~50 ms the first time. Returns ESP_OK or an error from the
  * codec drivers. Every successful start() needs exactly one stop(). */
 esp_err_t tab5_audio_start(void);
+/* Speaker only (games, beeps): does not need the microphone chip, so it works
+ * even if that one does not answer. Counts as a user like start(); stop with
+ * tab5_audio_stop(). A later tab5_audio_start() adds the microphones. */
+esp_err_t tab5_audio_start_speaker(void);
+/* Are the microphones running (false while speaker-only)? */
+bool tab5_audio_mic_ok(void);
 /* One user less. When the last user stops: all sounds stop, the speaker
  * amplifier is switched off, microphone readers get nothing more. */
 void tab5_audio_stop(void);

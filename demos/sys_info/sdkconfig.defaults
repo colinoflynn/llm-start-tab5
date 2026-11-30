@@ -1,3 +1,0 @@
-# Long file names on FAT (SD card and /storage) instead of 8.3 names.
-# Harmless for every other demo.
-CONFIG_FATFS_LFN_HEAP=y

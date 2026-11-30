@@ -806,6 +806,7 @@ TAB5_DEMO(code_scanner,
           .title = "Code Scanner",
           .description = "Read QR codes and barcodes: links, Wi-Fi, products.",
           .icon = LV_SYMBOL_LIST,
-          .order = 60,
+          .order = 110,
+          .group = "Camera and AI",
           .start = cs_start,
           .stop = cs_stop);

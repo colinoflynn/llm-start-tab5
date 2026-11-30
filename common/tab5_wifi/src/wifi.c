@@ -43,6 +43,7 @@ static SemaphoreHandle_t s_mutex;        /* init + listeners */
 static EventGroupHandle_t s_events;
 static esp_netif_t *s_netif;
 static bool s_started;
+static char s_c6_fw[32];                 /* "ESP-Hosted 1.4.1", filled at start */
 static volatile tab5_wifi_state_t s_state = TAB5_WIFI_OFF;
 static bool s_want;                      /* we want to be connected */
 static bool s_was_connected;             /* connected at least once to this network */
@@ -60,6 +61,16 @@ static bool s_scanning;
 
 static bool s_sntp_started;
 static void sntp_start(void);
+
+bool tab5_wifi_started(void)
+{
+    return s_started;
+}
+
+const char *tab5_wifi_coprocessor_version(void)
+{
+    return s_c6_fw;
+}
 
 const char *tab5_wifi_state_name(tab5_wifi_state_t s)
 {
@@ -277,6 +288,8 @@ static esp_err_t wifi_start(void)
     esp_hosted_coprocessor_fwver_t ver = { 0 };
     if (esp_hosted_get_coprocessor_fwversion(&ver) == 0) {
         ESP_LOGI(TAG, "ESP32-C6 runs ESP-Hosted firmware %lu.%lu.%lu",
+                 (unsigned long)ver.major1, (unsigned long)ver.minor1, (unsigned long)ver.patch1);
+        snprintf(s_c6_fw, sizeof(s_c6_fw), "ESP-Hosted %lu.%lu.%lu",
                  (unsigned long)ver.major1, (unsigned long)ver.minor1, (unsigned long)ver.patch1);
     }
 

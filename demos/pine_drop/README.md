@@ -45,12 +45,11 @@ Score: 1 point per metre, 100 x combo per gate, and points for air time.
 - **Everything is generated**: the course (strips of slope with trees, gates,
   jumps), the pictures (trees, rocks, the jump, snow are drawn by code; the
   skier is pixel art typed in as text in `pd_art.c`), and the 5x7 pixel font.
-- Sound effects through `common/tab5_audio` (a few synthesised tones) are
-  written but switched OFF in this build: starting the audio helper stopped
-  the bench board (see `CMakeLists.txt`; build with `-DPINE_DROP_SOUND=1` to try).
+- Sound effects through `common/tab5_audio` (a few synthesised tones; the
+  speaker only, `tab5_audio_start_speaker()`). `game sound off` mutes them.
 - Saving a value across restarts (best score in NVS, the Tab5's settings storage).
 
-Hardware used: display, touch, IMU (speaker when sound is switched on).
+Hardware used: display, touch, IMU, speaker.
 
 ## Files
 
@@ -80,7 +79,7 @@ python tools/tab5.py game pause | resume | title | calibrate
 python tools/tab5.py game view 3d          # behind-the-skier view (2d = top view)
 python tools/tab5.py game best reset       # forget the best score
 python tools/tab5.py game bench            # time the parts of a frame
-python tools/tab5.py game pace 0           # draw as fast as possible (to measure); 57.3 = default
+python tools/tab5.py game pace 0           # draw as fast as possible (to measure); "vsync" = default
 ```
 
 To test the real tilt path, feed made-up sensor values to the IMU helper:
@@ -103,13 +102,15 @@ python tools/tab5.py imu real
 
 ## Notes for whoever changes it
 
-- The game writes into the display's frame buffer directly, through a function
-  tab5_core uses internally (`tab5_board_framebuffer()`). LVGL still owns the
+- The game writes into the display's frame buffer directly
+  (`tab5_display_framebuffer()` in `tab5.h`). LVGL still owns the
   top bar. Do not add LVGL widgets on top of the game area: LVGL would draw
   them and the next game frame would paint over them. Draw everything into the
   game picture instead (see `draw_overlay()`).
 - The display has one frame buffer that the panel reads all the time, so a
-  fast scroll can show a faint horizontal "tear" line now and then. The fix
-  needs a change in tab5_core (a vsync signal or a second frame buffer).
-- The frame rate is fixed by a timer at 57.3 Hz, the bench panel's refresh
-  rate. Other Tab5 panel types refresh at other rates; `game pace HZ` changes it.
+  fast scroll can show a faint horizontal "tear" line now and then (a second
+  frame buffer would fix it; not done).
+- One game frame per panel refresh: the game waits for the panel's vsync
+  (`tab5_display_wait_vsync()`), so it runs at the panel's own rate (~57 Hz on
+  the ST7121 panel, ~48 Hz on the ILI9881C one). `game pace HZ` uses a timer
+  instead (`game pace vsync` goes back).

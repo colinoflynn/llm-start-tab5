@@ -23,7 +23,6 @@
 #include "hal/efuse_hal.h"
 #include "driver/i2c_master.h"
 #include "bsp/m5stack_tab5.h"
-#include "esp_hosted.h"
 #include "esp_wifi.h"
 #include "tab5.h"
 #include "tab5_wifi.h"
@@ -76,41 +75,15 @@ static void fmt_mac(char *buf, const uint8_t *m)
     sprintf(buf, "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
 }
 
-/* Same test the BSP does at boot: which touch chip answers, and for ST712x
- * its firmware byte (1 = ST7121 panel, 3 = ST7123 panel). */
+/* Board variant: detected by the framework at boot (tab5_board_version()). */
 static void detect_board(si_info_t *info)
 {
-    i2c_master_bus_handle_t bus = bsp_i2c_get_handle();
-    info->board_version = 0;
-    strcpy(info->panel, "unknown");
-    strcpy(info->touch, "unknown");
-    if (!bus) {
-        return;
-    }
-    if (i2c_master_probe(bus, 0x55, 50) == ESP_OK) {
-        i2c_device_config_t cfg = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = 0x55,
-                                    .scl_speed_hz = 400000 };
-        i2c_master_dev_handle_t dev;
-        uint8_t fw = 0, reg[2] = { 0, 0 };
-        if (i2c_master_bus_add_device(bus, &cfg, &dev) == ESP_OK) {
-            i2c_master_transmit_receive(dev, reg, 2, &fw, 1, 100);
-            i2c_master_bus_rm_device(dev);
-        }
-        if (fw == 1) {
-            info->board_version = 3;
-            strcpy(info->panel, "ST7121");
-        } else if (fw == 3) {
-            info->board_version = 2;
-            strcpy(info->panel, "ST7123");
-        } else {
-            strcpy(info->panel, "ST712x (unknown)");
-        }
-        snprintf(info->touch, sizeof(info->touch), "ST712x (firmware %u)", fw);
-    } else if (i2c_master_probe(bus, 0x14, 50) == ESP_OK || i2c_master_probe(bus, 0x5D, 50) == ESP_OK) {
-        info->board_version = 1;
-        strcpy(info->panel, "ILI9881C");
-        strcpy(info->touch, "GT911");
-    }
+    static const char *panel[] = { "unknown", "ILI9881C", "ST7123", "ST7121" };
+    static const char *touch[] = { "unknown", "GT911", "ST7123", "ST712x" };
+    int v = tab5_board_version();
+    info->board_version = v;
+    strcpy(info->panel, panel[v >= 0 && v <= 3 ? v : 0]);
+    strcpy(info->touch, touch[v >= 0 && v <= 3 ? v : 0]);
 }
 
 static void scan_i2c(si_info_t *info)
@@ -223,13 +196,11 @@ void si_collect(si_info_t *info, bool quick)
     detect_board(info);
     scan_i2c(info);
     tab5_unlock();
-    /* The C6 is only reachable once the Wi-Fi helper has started it
-     * (state is not OFF); never start it from here. */
-    if (ws != TAB5_WIFI_OFF) {
-        esp_hosted_coprocessor_fwver_t v = { 0 };
-        if (esp_hosted_get_coprocessor_fwversion(&v) == 0) {
-            snprintf(info->wifi_fw, sizeof(info->wifi_fw), "ESP-Hosted %lu.%lu.%lu", (unsigned long)v.major1,
-                     (unsigned long)v.minor1, (unsigned long)v.patch1);
+    /* The C6 is only reachable once the Wi-Fi helper has started it; never
+     * start it from here. */
+    if (tab5_wifi_started()) {
+        if (tab5_wifi_coprocessor_version()[0]) {
+            snprintf(info->wifi_fw, sizeof(info->wifi_fw), "%s", tab5_wifi_coprocessor_version());
         }
         if (esp_wifi_get_mac(WIFI_IF_STA, mac) == ESP_OK) {
             fmt_mac(info->mac_wifi, mac);

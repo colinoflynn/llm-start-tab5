@@ -594,5 +594,7 @@ TAB5_DEMO(camera,
           .title = "Camera",
           .description = "Live picture, photos, gallery and live effects.",
           .icon = LV_SYMBOL_IMAGE,
+          .order = 100,
+          .group = "Camera and AI",
           .start = camera_start,
           .stop = camera_stop);

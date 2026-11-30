@@ -42,6 +42,9 @@ typedef struct tab5_demo {
     const char *description; /* one line on the menu tile */
     const char *icon;        /* optional: an LV_SYMBOL_... string for the tile */
     int order;               /* optional: lower sorts earlier in the menu (default 0, then by title) */
+    const char *group;       /* optional: menu section heading, e.g. "Camera and AI". Demos are
+                              * sorted by order, and a heading is drawn each time the group
+                              * changes; demos without a group appear under "Your demos". */
     void (*start)(lv_obj_t *screen);
     void (*stop)(void);
     struct tab5_demo *next;  /* internal, leave unset */

@@ -205,6 +205,7 @@ TAB5_DEMO(hello_touch,
           .title = "Hello Touch",
           .description = "Buttons, a brightness slider and multi-finger drawing.",
           .icon = LV_SYMBOL_EDIT,
-          .order = -10,
+          .order = 10,
+          .group = "Start here",
           .start = hello_start,
           .stop = hello_stop);

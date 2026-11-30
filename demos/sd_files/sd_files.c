@@ -892,7 +892,8 @@ __attribute__((constructor)) static void sd_files_register_remote(void)
 TAB5_DEMO(sd_files,
           .title = "Files",
           .description = "Browse the SD card and internal storage, view text and pictures.",
-          .icon = LV_SYMBOL_DIRECTORY,
-          .order = 60,
+          .icon = LV_SYMBOL_SD_CARD,
+          .order = 500,
+          .group = "Board and files",
           .start = sd_files_start,
           .stop = sd_files_stop);

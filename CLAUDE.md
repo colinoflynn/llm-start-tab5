@@ -1,130 +1,255 @@
 # CLAUDE.md: working in tab5-starter
 
-You are helping someone who is new to embedded programming get things running on an
-M5Stack Tab5 (ESP32-P4 main chip, ESP32-C6 Wi-Fi chip, 5" 720x1280 portrait touch screen,
-camera, microphones, speaker, IMU, RTC, microSD). They want visible results quickly.
-Explain in plain words, change as little shared code as possible, and always check your
-work on the real board with the tools below before saying it works.
+You are helping someone who is NOT an embedded engineer get things running on an
+M5Stack Tab5: ESP32-P4 main chip, ESP32-C6 Wi-Fi chip (2.4 GHz only), 5" 720x1280
+portrait touch screen, camera, 2 microphones, speaker, IMU, RTC, power monitor, microSD,
+Grove/expansion pins, USB-C. They want visible results fast. Explain in plain words,
+change as little shared code as possible, and **check every change on the board with the
+tools below before saying it works** (screenshot + log; say what you could not check).
 
 ## Layout
 
 ```
-common/tab5_core/   board bring-up (display, touch, backlight, RTC), demo registry, the tour
-                    menu, USB remote control (screenshot / touch injection). Header: tab5.h
-common/tab5_wifi/   Wi-Fi in one call, SNTP time, HTTP GET, on-screen network picker. tab5_wifi.h
-demos/<name>/       one demo per folder = one ESP-IDF component + standalone/ project
-demos/TEMPLATE/     copy this to start a demo (see docs/adding-a-demo.md)
-tour/               firmware with every demo and a touch menu: flash this first
-tools/              Python helpers: screenshot.py, touch.py, tab5.py, monitor.py
-cmake/tab5.cmake    shared project setup (components, config, partition table)
-sdkconfig.defaults  build options for every project; partitions.csv: 16 MB flash layout
+common/tab5_core/     board start-up, demo registry, tour menu, USB remote control   tab5.h, tab5_demo.h
+common/tab5_wifi/     Wi-Fi in one call, internet time, HTTP GET, Wi-Fi picker UI   tab5_wifi.h
+common/tab5_net/      HTTP(S) requests + JSON, small web server                     tab5_net.h
+common/tab5_camera/   camera frames, live preview widget, JPEG, PPA scaler, inject  tab5_camera.h
+common/tab5_audio/    mics + speaker, tones/WAV, levels/spectrum, inject            tab5_audio.h
+common/tab5_imu/      accelerometer/gyro in screen axes, inject                     tab5_imu.h
+common/tab5_storage/  /storage (internal flash) and /sdcard, USB file transfer      tab5_storage.h
+demos/<name>/         one demo per folder (ESP-IDF component) + standalone/ project + README.md
+demos/TEMPLATE/       copy this to start a demo (docs/adding-a-demo.md)
+tour/                 the firmware with every demo and a menu: flash this
+tools/                PC side (Python): doctor, chiprev, monitor, screenshot, touch, tab5, files, camera, selftest
+prebuilt/             flash.py (flash release images without ESP-IDF), package.py (make them)
+setup/                setup.sh / setup.ps1 (installs ESP-IDF 5.5.6), env.sh / env.ps1 (activate it)
+cmake/                tab5.cmake (shared project setup), chiprev-v1/v3.defaults
+sdkconfig.defaults    build options for every project;  partitions.csv: 16 MB flash layout
+docs/                 getting-started, troubleshooting, adding-a-demo, hands-on-checklist, what-leaves-the-device
 ```
 
-A new demo is a new folder in `demos/` and nothing else: the tour finds it by itself.
-Rules and API: `docs/adding-a-demo.md` (read it before writing a demo).
+A new demo = a new folder in `demos/`; the tour finds it by itself (menu order/heading:
+`.order`, `.group` in `TAB5_DEMO`). Rules and API: `docs/adding-a-demo.md` (read before writing a demo).
 
-## Commands
+## Commands (run from the repo root)
 
-Run in an ESP-IDF v5.5 shell: Linux/macOS `. ~/esp/esp-idf/export.sh` (wherever it is
-installed), Windows "ESP-IDF 5.5 PowerShell" from the Start menu. Run from the repo root.
+Claude Code's shell keeps no state, so activate ESP-IDF in every command:
 
 ```
-idf.py -C tour build                                  # build the tour
-idf.py -C tour -p PORT flash                          # flash it (builds if needed)
-idf.py -C demos/hello_touch/standalone build          # build one demo alone
-python tools/monitor.py -p PORT --reset --seconds 15  # reboot, print the boot log, exit
-python tools/monitor.py -p PORT --seconds 30 --until "some text"
-python tools/screenshot.py -p PORT -o shot.png        # screen as PNG (add --scale 2 for half size)
-python tools/touch.py -p PORT tap X Y                 # x 0..719, y 0..1279 (portrait)
-python tools/touch.py -p PORT drag X1 Y1 X2 Y2 --ms 300
-python tools/tab5.py -p PORT info | demos | launch NAME | back | help
-python tools/tab5.py -p PORT wifi status | scan | set "SSID" "PASSWORD" | test
-python tools/tab5.py -p PORT tz "CET-1CEST,M3.5.0,M10.5.0/3"   # time zone (POSIX TZ string)
+macOS/Linux: bash -c '. setup/env.sh && idf.py -C tour build'
+Windows:     powershell -NoProfile -ExecutionPolicy Bypass -Command ". .\setup\env.ps1; idf.py -C tour build"
 ```
 
-PORT: Linux `/dev/ttyACM0` (or `/dev/serial/by-id/usb-Espressif_USB_JTAG...`), macOS
-`/dev/cu.usbmodem...` (use `cu.`, not `tty.`), Windows `COM5` or similar. The tools find
-the Tab5 by itself when it is the only Espressif USB device (USB id 303a), or read `$TAB5_PORT`.
+Below, `ENV` means that prefix. The Python tools need only pyserial (in the ESP-IDF env).
 
-`idf.py monitor` is interactive (exit with Ctrl+]); do not use it from an agent: use
-`tools/monitor.py`, which stops by itself and exits 3 if it sees a crash.
+```
+python tools/doctor.py [--json]                     # FIRST when anything is odd: PC, board, chip, Wi-Fi (exit 0 ok/2 notes/1 problem)
+ENV idf.py -C tour build                            # build the tour (first ~2.5 min, then ~15 s)
+ENV idf.py -C tour -p PORT flash                    # flash it (~40 s, 7.3 MB); ALWAYS pass -p (see traps)
+ENV idf.py -C demos/<name>/standalone build         # one demo alone (smaller, ~8 s flash)
+ENV idf.py -C tour -B tour/build-v3 -DTAB5_CHIP_REV=v3 build    # for ESP32-P4 v3.x chips
+python tools/chiprev.py detect | check BUILD_DIR    # which chip revision; does this build fit it (exit 2 = no)
+python tools/monitor.py --reset --seconds 15        # reboot, print the boot log, exit (3 = crash seen)
+python tools/monitor.py --seconds 30 --until "text"
+python tools/screenshot.py -o shot.png [--scale 2]  # the screen as PNG: LOOK at it
+python tools/touch.py tap X Y | drag X1 Y1 X2 Y2 --ms 300      # x 0..719, y 0..1279
+python tools/tab5.py info | demos | launch NAME | back | help  # help lists every remote command
+python tools/tab5.py wifi status | scan | set "SSID" "PASSWORD" | test | forget
+python tools/tab5.py tz "CET-1CEST,M3.5.0,M10.5.0/3"           # time zone (POSIX TZ)
+python tools/files.py ls /storage | get PATH | put LOCAL /storage/x | rm PATH
+python tools/camera.py inject pic.jpg | real | grab -o seen.jpg | orient [ROT MX MY --save]
+python tools/selftest.py [--passes 3 --full] [--only a,b]  # run every demo, drive it, report what broke (~5 min/pass)
+python prebuilt/flash.py [-p PORT]                  # flash a release image, keeps saved Wi-Fi
+setup/setup.sh                                       # (re)install ESP-IDF; safe to re-run
+```
 
-## How to verify a change on the board (do this every time)
+Port: the tools find the Tab5 alone if it is the only Espressif USB device (id 303a),
+else `-p PORT` or `$TAB5_PORT`. Linux `/dev/ttyACM0`, macOS `/dev/cu.usbmodem...` (cu., not
+tty.), Windows `COM5`. Never `idf.py monitor` from an agent (interactive): use tools/monitor.py.
 
-1. Build. Fix every warning in code you wrote.
-2. Flash, then `python tools/monitor.py -p PORT --reset --seconds 15`. Expect
-   `tab5_app: ready: N demo(s)` and no `Guru Meditation` / `abort()` / `Backtrace:`.
-3. `python tools/screenshot.py -p PORT -o shot.png` and LOOK at the PNG: right way up,
-   colours right, text readable and not cut off.
-4. Drive the UI with `tools/touch.py` (taps on the coordinates you see in the screenshot)
-   or `tools/tab5.py launch NAME` / `back`, and screenshot again.
-5. For a demo: open and close it 5 times; `tools/tab5.py info` heap numbers must stay flat.
-6. Tell the user what you checked and what you could not check (e.g. "the camera image
-   itself, nobody was in front of it").
+## Verify on the board (every change)
 
-The tools do not restart the app (they open the port with DTR on / RTS off; RTS alone
-resets the chip). `idf.py flash`, `idf.py monitor` and `monitor.py --reset` do restart it.
+1. Build; fix every warning in code you wrote.
+2. Flash, `python tools/monitor.py --reset --seconds 15`: expect `tab5_app: ready: N demo(s)`,
+   no `Guru Meditation` / `abort()` / `Backtrace:` / `rst:` loop.
+3. `python tools/tab5.py launch NAME`, `python tools/screenshot.py -o s.png`, LOOK at it
+   (upright, colours, text not cut off). Drive it: taps at coordinates from the screenshot,
+   the demo's remote commands (its README, "Testing without touching the board").
+4. Open/close it 5 times: `tools/tab5.py info` `heap_internal`/`heap_dma`/`heap_psram` stay flat.
+5. Before handing over: `python tools/selftest.py` (all demos, ~5 min); look at `selftest-out/*.png`.
+6. Tell the user what you checked and what needs a human (`docs/hands-on-checklist.md`).
 
-## Traps (each one has cost real time)
+Injection (test without a person): `camera.py inject` (camera sees a picture,
+`tools/testdata/`), `tab5.py audio inject tone 1000 30 | wav claps | real`, `tab5.py audio test`
+(speaker -> mic loopback), `tab5.py imu inject AX AY AZ | play shake | real`,
+`tab5.py power inject V MA | real`, `tab5.py grove input 1 | analog 1650 | real`, `tab5.py tap/drag`.
 
-- **Chip revision.** ESP32-P4 chips below v3.0 and from v3.0 need different builds. This
-  repo builds for v1.x (`CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y`). If the bootloader says
-  the chip revision is not supported (or `python -m esptool --chip esp32p4 -p PORT chip_id`
-  shows v3.x), create `sdkconfig.local` in the repo root containing
-  `# CONFIG_ESP32P4_SELECTS_REV_LESS_V3 is not set` and run `idf.py -C <project> fullclean`.
-- **Build options are copied once.** `sdkconfig` lives inside the build folder and is
-  made from `sdkconfig.defaults` (+ demo and local ones) only when it does not exist.
-  After changing any `sdkconfig.defaults`, `sdkconfig.local` or a Kconfig default, run
-  `idf.py -C <project> fullclean` (or delete the build folder) and build again.
-- **Board variants.** Tab5 units ship with different panels: ILI9881C+GT911, ST7123, or
-  ST7121 (newest). The BSP detects which at boot (`Discovered board version N` in the log).
-  Never hard-code panel or touch drivers.
-- **Boot takes ~3 s before the screen shows anything** (panel power-up and init). Normal.
-- **Reset button.** A long press latches download mode (screen stays black, no log);
-  only a short press of reset gets out of it. Flashing works in either mode.
-- **Harmless boot noise:** `esp_lcd_panel_swap_xy(50): swap_xy is not supported`,
-  `ledc: GPIO 22 is not usable`, and from Wi-Fi `major version mismatch — OTA coprocessor
-  from host` (the C6 runs M5Stack's factory ESP-Hosted 1.4.1; it works, see below).
-- **Wi-Fi chip firmware.** The ESP32-C6 keeps the firmware it shipped with (ESP-Hosted
-  1.4.1 on M5Stack's factory image). The host side here (esp_hosted 3.0.10) is
-  backward-compatible with it; nothing needs flashing on the C6. Do not try to "update"
-  the C6 unless something actually fails.
-- **First Wi-Fi attempts often fail** (reasons 203/205 in the log) and succeed on retry
-  ~5-15 s after boot. The helper retries by itself. Wrong passwords give FAILED after 2-3 tries.
-- **Internal RAM is scarce** (~150 KB free with Wi-Fi up). Big buffers in PSRAM
-  (`MALLOC_CAP_SPIRAM`). An allocation failure at boot about "LVGL buffer" means internal
-  RAM ran out.
-- **Never block in LVGL callbacks** (event handlers, lv_timers): the whole UI freezes and
-  the remote tools time out. Do slow work in a task and lock around LVGL calls.
-- **Demo component needs `WHOLE_ARCHIVE`**, else it silently disappears from the menu.
-- **Demo folder names are component names**: they must be unique and must not match an
-  existing component (`lvgl`, `camera`, `audio`, `wifi`, ...).
-- `managed_components/` and `dependencies.lock` appear in each project folder on the first
-  build (downloads from the ESP Component Registry, needs internet). They are not committed.
-  Each project gets its own copy, about 330 MB (LVGL alone is 180 MB): building many
-  standalone demos fills the disk. Delete `demos/*/standalone/managed_components` and
-  build folders you no longer need; the next build downloads them again (from a local cache).
-- First build of a project: ~1-2 min. Rebuild after editing one demo file: ~10 s (tour) or
-  ~8 s (standalone). Adding a demo folder makes the next tour build re-run CMake (~35 s).
-- Full flash over USB takes ~10 s; the board reboots into the new firmware by itself.
-- A demo's `sdkconfig.defaults` also applies to the tour: keep such options harmless.
+## Helper APIs (one line each; full comments in the headers)
+
+| Header | What you get |
+|---|---|
+| `tab5.h` | `tab5_lock/unlock` (LVGL from your tasks), backlight, `tab5_touch_read` (all fingers), RTC + time zone, `tab5_log_heap`, `tab5_board_version()`, `tab5_display_framebuffer/refresh_hz/wait_vsync`, `tab5_remote_add_command/reply`, `tab5_app_on_start` |
+| `tab5_demo.h` | `TAB5_DEMO(name, .title, .description, .icon, .order, .group, .start, .stop)`, `tab5_demo_launch/back` |
+| `tab5_wifi.h` | `tab5_wifi_connect(ms)`, state/listeners, scan, `tab5_time_sync`, `tab5_http_get`, `tab5_wifi_picker_create`, `tab5_wifi_started`, C6 version |
+| `tab5_net.h` | `tab5_net_get_json`, `tab5_net_post_json`, `tab5_net_request` (any method/headers), JSON path helpers, `tab5_net_server_start` (web server), `tab5_net_device_id` |
+| `tab5_camera.h` | `tab5_camera_start/stop`, `get_frame/release_frame`, preview widget + overlay, grey/crop for vision, JPEG encode/decode/save, `tab5_camera_ppa` (scale/rotate) |
+| `tab5_audio.h` | `tab5_audio_start` (mics+speaker) / `start_speaker` (speaker only), mic readers, `tone/tone_ex/play_wav/play_file`, volume/gain, dBFS, spectrum |
+| `tab5_imu.h` | `tab5_imu_start(hz)`, `tab5_imu_read` (g and deg/s in screen axes) |
+| `tab5_storage.h` | `tab5_storage_sd_mount/unmount` (ref-counted), `best_path()` ("/sdcard" or "/storage"), space, mkdirs |
+
+## How do I... (copy from this demo)
+
+| Wish | Start from |
+|---|---|
+| buttons, slider, drawing, multi-touch | `demos/hello_touch` (smallest; read first) |
+| fast full-screen graphics / game, tilt control, sound effects | `demos/pine_drop` |
+| tilt / shake / orientation | `demos/imu_level` |
+| play tones, sound effects | `demos/tone_pad` |
+| listen: level, spectrum, clap detection | `demos/sound_meter` |
+| record and play audio, save WAV | `demos/voice_recorder` |
+| camera preview, photos, gallery, effects | `demos/camera` |
+| read QR/barcodes | `demos/code_scanner` |
+| on-device AI (people, faces, cats) | `demos/ai_detect` |
+| motion detection + phone notification (webhook) | `demos/motion_alarm` |
+| send a photo to the Claude API | `demos/photo_reader` |
+| join Wi-Fi, show time | `demos/wifi_clock` |
+| fetch JSON from a web API | `demos/weather` |
+| control the Tab5 from a browser / curl | `demos/web_remote` |
+| dashboard of web checks, MQTT, webhooks | `demos/status_board` |
+| GPIO, PWM, ADC, I2C sensors on Grove | `demos/grove_io` |
+| battery / current | `demos/power_monitor` |
+| files on SD card / internal flash, image viewer | `demos/sd_files` |
+| alarms, sleep, wake-up | `demos/sleep_alarm` |
+| chip/board facts, benchmark | `demos/sys_info` |
+
+## Traps (each one cost real time)
+
+**Build system**
+- Chip revision: ESP32-P4 < v3.0 and >= v3.0 need different firmware; a wrong one does not boot
+  (bootloader "chip revision not supported", or black screen). Default build is v1
+  (every Tab5 so far; bench: v1.3). For v3: `-DTAB5_CHIP_REV=v3` with its own `-B` folder, or a line
+  `TAB5_CHIP_REV=v3` in untracked `tab5.local`. `tools/chiprev.py check BUILD` before flashing.
+  A build folder made for the other revision stops with a CMake error (by design).
+- `sdkconfig` lives in the build folder and is made from `sdkconfig.defaults` (+ demo
+  `sdkconfig.defaults`, `cmake/chiprev-*.defaults`, untracked `sdkconfig.local`) only when
+  missing. After changing any of them: delete the build folder (or `idf.py fullclean`).
+- A demo's `sdkconfig.defaults` also applies to the tour: harmless options only. Common ones
+  (camera, TLS in PSRAM, long file names, QR widget, PNG, C++ exceptions) are already in the root file.
+- Demo component needs `WHOLE_ARCHIVE` (else it silently vanishes from the menu). Folder name
+  = component name: unique, not `camera`, `audio`, `wifi`, `lvgl`...
+- `managed_components/` + `dependencies.lock` appear per project on first build (~330 MB
+  each, internet needed). Delete `demos/*/standalone/managed_components` and old build folders.
+- `idf.py flash` without `-p` scans ports and can flash ANOTHER Espressif board: always `-p`.
+- `EMBED_FILES "page.html"` gives symbols `_binary_page_html_start` / `_end` (dots and dashes
+  become `_`; folder names are dropped).
+- Image size: tour 7.3 MB of the 12 MB app partition (esp-dl + models ~4 MB).
+- Static data in internal RAM is precious: big zero-initialised arrays get `EXT_RAM_BSS_ATTR`
+  (`esp_attr.h`); a library's `.bss` can be moved with a `linker.lf` (see demos/ai_detect).
+
+**Memory**
+- Internal RAM is the scarce resource (PSRAM 32 MB is plenty). Menu with Wi-Fi up:
+  ~170 KB internal free, ~135 KB of it DMA-capable. `tab5.py info` shows `heap_internal`,
+  `heap_dma` (what drivers and HTTPS need), `heap_psram`.
+- HTTPS needs DMA-capable internal RAM for the AES engine (`esp-aes: Failed to allocate memory
+  for the array of DMA descriptors` = it ran out). Keep `heap_dma` above ~40 KB.
+- `malloc()` of > 512 bytes goes to PSRAM (`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=512`). Ask for
+  internal RAM explicitly only when needed (`MALLOC_CAP_INTERNAL`, `MALLOC_CAP_DMA`).
+- Task stacks: `xTaskCreate` stacks are internal; big stacks in PSRAM with
+  `xTaskCreatePinnedToCoreWithCaps(..., MALLOC_CAP_SPIRAM)`. A PSRAM-stack task must NOT write
+  flash (/storage, NVS: cache is off during flash writes) and must not delete itself:
+  `vTaskDeleteWithCaps(handle)` from stop().
+- `tab5_wifi_connect_to(save=true)` writes NVS from the calling task: internal stack needed.
+- Camera and audio drivers keep ~13-15 KB internal each after their first start (by design).
+- Measured in the tour (selftest, Wi-Fi up): most demos leave 120-135 KB internal / 85-95 KB DMA;
+  Pine Drop ~86/48 KB, Status Board ~105/68 KB, AI Detect ~105/69 KB with a short dip to
+  ~18 KB internal while esp-dl loads a model (the tightest moment in the whole tour).
+
+**Display / LVGL**
+- Never block in LVGL callbacks (events, lv_timers): UI freezes, tools time out. Use a task +
+  `tab5_lock(-1)`/`tab5_unlock()`.
+- One 720x1280 RGB565 frame buffer in PSRAM, no double buffering: big fast animations can tear.
+  LVGL draws 50-line strips in internal RAM, DMA2D copies them.
+- Direct frame-buffer demos: `tab5_display_framebuffer()`, pace with `tab5_display_wait_vsync()`
+  (~57 Hz on ST7121, ~48 Hz ILI9881C), `lv_obj_invalidate(lv_screen_active())` in stop().
+  PSRAM bandwidth limits frame rate: draw strips in internal RAM, copy with PPA/DMA2D.
+- Panel variants (BSP detects, never hard-code): v1 ILI9881C+GT911, v2 ST7123, v3 ST7121+ST712x
+  touch (the bench unit; log: `Discovered board version 3 (LCD ST7121...)`; its driver is
+  called `st7123` in the log, that is normal). `tab5_board_version()`.
+- `esp_lcd_dpi_panel_register_event_callbacks` replaces ALL callbacks: tab5_core owns them.
+- No floating point in interrupt handlers (panel/timer ISR callbacks): it silently reboots.
+- ~30 canvas redraws/s starve the screenshot tool ("display busy"): keep ~15/s.
+- LVGL dropdown lists: set `max_height` (long lists overflow). lodepng in LVGL 9 returns
+  `lv_draw_buf_t*`. After replacing an image file: `lv_image_cache_drop()`.
+
+**Camera**
+- One shared PPA scaler; heavy preview overlays starve other tasks (cap preview fps for detectors).
+  PPA scales in 1/16 steps. Overlay callbacks must not write files. Set the preview's
+  `max_fps` (10-15) when a detector also needs the camera.
+- PPA calls from low-priority tasks waited minutes behind the camera tasks (driver takes its
+  engine lock first); `tab5_camera_ppa` now raises the caller to the camera's priority meanwhile.
+- `camera.py inject` pictures are stretched to 720x1280: use portrait 9:16 images.
+- Orientation default 270 deg, not yet checked against a real scene: `camera.py orient ... --save`.
+- Photo save: ~190 ms JPEG encode + ~1.2 s write to internal flash.
+
+**Audio**
+- Codec devices are created once per boot (BSP has no delete). Mic and speaker share one I2S
+  clock: same sample rate; the helper writes silence when idle.
+- Harmless at audio start: `I2C_If: Fail to write to dev 20` (2x, speaker codec waking up),
+  `i2s_channel_disable: the channel has not been enabled yet`, `dma frame num is adjusted`.
+
+**Wi-Fi / network**
+- ~12 s from boot to IP; the first attempts fail with reasons 203/205: normal, it retries.
+- C6 runs M5Stack's ESP-Hosted 1.4.1; `major version mismatch — OTA coprocessor` is harmless. Do not
+  "update" the C6.
+- Sockets / http server before Wi-Fi is up = "Invalid mbox" reboot loop: use `tab5_net_server_start`.
+- First HTTPS right after connecting can fail: retry once.
+- Never `esp_wifi_stop/deinit` in a demo (shared). 5 GHz-only networks never connect.
+- Defaults that contact public services are listed in `docs/what-leaves-the-device.md`.
+
+**Storage**
+- Mount the SD card only via `tab5_storage_sd_mount()` (BSP's mount keeps the regulator
+  claimed after a failure). /storage = 3.9 MB FAT in internal flash, one folder per demo.
+- Long file names need `CONFIG_FATFS_LFN_HEAP=y` (set). `.part` temp files rely on it.
+
+**Power / sleep**
+- Deep-sleep wake looks like a watchdog reset on P4 v1.3: keep state in `RTC_NOINIT_ATTR`.
+- RTC alarm and the power button go to a small power controller: only the RTC alarm can switch
+  the Tab5 on; touch (GPIO23) wakes light sleep only.
+- Charging: tab5_core drives CHG_EN high at start-up like M5Stack's firmware (UNVERIFIED, no
+  battery on the bench). INA226 reads ~1 V / 0 mA without a battery. Grove 5 V is off at boot.
+- PI4IOE5V6408 expander: input register does not show driven outputs; outputs need
+  `set_output_mode(PUSH_PULL)`. `gpio_reset_pin` disables input in IDF 5.5.
+  Port A: G53 SDA / G54 SCL; Ext.Port1: G0 G1 G49 G50; 3.3 V signals only.
+- I2C probes from another core give false positives: hold `tab5_lock` while probing.
+- ONE power/reset button: click = on/restart, double-click = off, hold until the green LED
+  blinks = download mode (screen black, no log; a single click leaves it; flashing works either way).
+
+**Tools / serial**
+- Opening the USB serial port with RTS active resets the chip: the tools avoid it; `idf.py
+  flash`, `monitor.py --reset` restart on purpose.
+- One tool on the port at a time (two = CRC mismatch / lost lines). Never run monitor.py
+  alongside other tools. Log lines can be lost between tool connections.
+- Remote handlers run in a 6 KB-stack task: no heavy work there. Reply lines are cut at ~250 chars.
+  Uploads (`fs put`, `cam inject`) use acked chunks below the 4 KB USB receive buffer
+  (`TAB5_REMOTE_UPLOAD_CHUNK`); the driver DROPS bytes beyond it.
+- Up to 64 remote commands and 32 start-up hooks (`info` shows `remote_cmds N of 64`).
+
+**Harmless boot noise**: `esp_lcd_panel_swap_xy(50): swap_xy is not supported`,
+`ledc: GPIO 22 is not usable`, `ldo: The voltage value 0 is out of the recommended range`,
+`FbsLoader: ... fbs model is copied to PSRAM`, `dl::Model: minimize() ...`, the Wi-Fi lines above.
 
 ## Wi-Fi credentials
 
-Never write a password into a tracked file. Options, in the order they are used:
-1. saved on the Tab5 (NVS): enter it in the Wi-Fi Clock demo on the screen, or
-   `python tools/tab5.py wifi set "SSID" "PASSWORD"`;
-2. `wifi_secrets.h` in the repo root (copy `wifi_secrets.h.example`; it is in `.gitignore`),
-   or a file named by the environment variable `TAB5_WIFI_SECRETS` at build time.
+Never write a password into a tracked file. Used in this order: saved on the Tab5 (Wi-Fi Clock
+screen, or `tools/tab5.py wifi set`), then `wifi_secrets.h` (copy `wifi_secrets.h.example`; ignored by git).
+`prebuilt/flash.py` keeps the saved network; `--erase-settings` / a full erase forgets it.
 
 ## What not to do
 
-- Do not edit `common/`, `tour/` or `cmake/` to make one demo work; put demo code in its folder.
-  If shared code really needs a change, make it small, keep the API compatible, and rebuild
-  and test the tour and every standalone demo.
-- Do not change the partition table or chip-revision settings casually: it invalidates
-  every existing build folder and the data on the board.
-- Do not call `esp_wifi_stop()`/`esp_wifi_deinit()`, `bsp_display_*` start/delete, or
-  `lvgl_port_*` init from a demo: the framework owns them.
-- Do not commit `build*/`, `managed_components/`, `sdkconfig`, `wifi_secrets.h`, `sdkconfig.local`.
-- Do not claim it works from a successful build alone: flash it and look at a screenshot.
+- Do not edit `common/`, `tour/`, `cmake/` for one demo. If shared code must change: small,
+  API-compatible, then build the tour and run `tools/selftest.py`.
+- Do not change `partitions.csv` casually: it moves /storage (its files are lost).
+- Do not call `esp_wifi_stop/deinit`, `bsp_display_*`, `lvgl_port_*` init from a demo.
+- Do not commit `build*/`, `managed_components/`, `sdkconfig`, `wifi_secrets.h`,
+  `sdkconfig.local`, `tab5.local`, API keys.
+- Do not claim it works from a successful build: flash, screenshot, look.

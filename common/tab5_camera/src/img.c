@@ -113,8 +113,10 @@ static void fit_axis(int in, int out, float *scale, int *blk, int *off)
     *off = (in - nb) / 2;
 }
 
-esp_err_t tab5_camera_ppa(const uint16_t *src, int src_w, int src_h, uint16_t *dst, int dst_w, int dst_h,
-                          int rotation, bool mirror_x, bool mirror_y)
+#define CAM_PPA_PRIO 6   /* = the capture task (camera.c) */
+
+static esp_err_t ppa_fit(ppa_client_handle_t own, const uint16_t *src, int src_w, int src_h, uint16_t *dst,
+                         int dst_w, int dst_h, int rotation, bool mirror_x, bool mirror_y)
 {
     init_mux();
     bool swap = rotation == 90 || rotation == 270;
@@ -130,16 +132,52 @@ esp_err_t tab5_camera_ppa(const uint16_t *src, int src_w, int src_h, uint16_t *d
         .rotation_angle = ppa_angle(rotation), .scale_x = sx, .scale_y = sy,
         .mirror_x = mirror_x, .mirror_y = mirror_y, .mode = PPA_TRANS_MODE_BLOCKING,
     };
-    xSemaphoreTake(s_ppa_mux, portMAX_DELAY);
+    /* The PPA driver makes a blocking caller wait for its engine semaphore,
+     * which the camera tasks (priority 4-6) take again and again: a caller of
+     * lower priority (the remote task: 2) can wait for minutes although its own
+     * job finished long ago. So run this call at the camera's priority. */
+    UBaseType_t prio = uxTaskPriorityGet(NULL);
+    if (prio < CAM_PPA_PRIO) {
+        vTaskPrioritySet(NULL, CAM_PPA_PRIO);
+    }
     esp_err_t e = ESP_OK;
-    if (!s_ppa) {
-        ppa_client_config_t pc = { .oper_type = PPA_OPERATION_SRM, .max_pending_trans_num = 1 };
-        e = ppa_register_client(&pc, &s_ppa);
+    if (own) {
+        e = ppa_do_scale_rotate_mirror(own, &c);
+    } else {
+        xSemaphoreTake(s_ppa_mux, portMAX_DELAY);
+        if (!s_ppa) {
+            ppa_client_config_t pc = { .oper_type = PPA_OPERATION_SRM, .max_pending_trans_num = 1 };
+            e = ppa_register_client(&pc, &s_ppa);
+        }
+        if (e == ESP_OK) {
+            e = ppa_do_scale_rotate_mirror(s_ppa, &c);
+        }
+        xSemaphoreGive(s_ppa_mux);
     }
+    if (prio < CAM_PPA_PRIO) {
+        vTaskPrioritySet(NULL, prio);
+    }
+    return e;
+}
+
+esp_err_t tab5_camera_ppa(const uint16_t *src, int src_w, int src_h, uint16_t *dst, int dst_w, int dst_h,
+                          int rotation, bool mirror_x, bool mirror_y)
+{
+    return ppa_fit(NULL, src, src_w, src_h, dst, dst_w, dst_h, rotation, mirror_x, mirror_y);
+}
+
+/* Same with a PPA client of its own (registered for this one call), so the
+ * caller does not queue behind the shared client's lock either. */
+esp_err_t cam_ppa_private(const uint16_t *src, int src_w, int src_h, uint16_t *dst, int dst_w, int dst_h,
+                          int rotation, bool mirror_x, bool mirror_y)
+{
+    ppa_client_handle_t own = NULL;
+    ppa_client_config_t pc = { .oper_type = PPA_OPERATION_SRM, .max_pending_trans_num = 1 };
+    esp_err_t e = ppa_register_client(&pc, &own);
     if (e == ESP_OK) {
-        e = ppa_do_scale_rotate_mirror(s_ppa, &c);
+        e = ppa_fit(own, src, src_w, src_h, dst, dst_w, dst_h, rotation, mirror_x, mirror_y);
+        ppa_unregister_client(own);
     }
-    xSemaphoreGive(s_ppa_mux);
     return e;
 }
 

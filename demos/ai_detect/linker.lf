@@ -1,0 +1,7 @@
+# esp-dl keeps ~13 KB of zero-initialised tables; put them in PSRAM so they do
+# not take internal RAM that Wi-Fi and HTTPS need (scheme
+# extram_bss: see common/tab5_core/linker.lf).
+[mapping:ai_detect_espdl_bss]
+archive: libespressif__esp-dl.a
+entries:
+    * (extram_bss)

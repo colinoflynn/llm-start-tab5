@@ -124,6 +124,7 @@ TAB5_DEMO(wifi_clock,
           .title = "Wi-Fi Clock",
           .description = "Join a Wi-Fi network on the screen and show internet time.",
           .icon = LV_SYMBOL_WIFI,
-          .order = -5,
+          .order = 300,
+          .group = "Internet",
           .start = clock_start,
           .stop = clock_stop);

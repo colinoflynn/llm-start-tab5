@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Send a status board configuration to the Tab5 (standard library only).
 
-    python push_config.py 192.168.1.6 my_board.json   # send and save it on the Tab5
-    python push_config.py 192.168.1.6 --get           # print the config in use (header values hidden)
-    python push_config.py 192.168.1.6 --tiles         # print the current tile values
-    python push_config.py 192.168.1.6 --reset         # back to the built-in default
+    python push_config.py 192.168.1.50 my_board.json   # send and save it on the Tab5
+    python push_config.py 192.168.1.50 --get           # print the config in use (header values hidden)
+    python push_config.py 192.168.1.50 --tiles         # print the current tile values
+    python push_config.py 192.168.1.50 --reset         # back to the built-in default
 
 The Tab5 must be showing the Status Board demo and be on the same network.
 """

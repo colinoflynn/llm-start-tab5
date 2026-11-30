@@ -5,11 +5,19 @@ menu "Tab5 starter"
         default 50
         range 10 320
         help
-            LVGL draws into two buffers of 720 x this many pixels in internal RAM,
-            which are then copied (by the DMA2D engine) into the frame buffer in PSRAM.
+            LVGL draws into a buffer of 720 x this many pixels in internal RAM,
+            which is then copied (by the DMA2D engine) into the frame buffer in PSRAM.
             Bigger is a bit faster for full-screen redraws but uses more internal RAM
-            (50 lines = 2 x 72 KB). Internal RAM is scarce (about 450 KB, shared with
-            Wi-Fi), so raise it only if you need to.
+            (50 lines = 72 KB). Internal RAM is scarce (Wi-Fi, HTTPS and the camera
+            need it), so raise it only if you need to.
+
+    config TAB5_DRAW_BUF_DOUBLE
+        bool "Two LVGL draw buffers"
+        default n
+        help
+            Lets LVGL draw the next strip while the DMA2D engine copies the last one.
+            The copy takes well under a millisecond, so this gains very little and
+            costs another 72 KB of internal RAM (with 50 lines). Off by default.
 
     config TAB5_BACKLIGHT_DEFAULT
         int "Backlight brightness at boot (percent)"

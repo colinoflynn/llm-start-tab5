@@ -35,6 +35,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
+#include "esp_attr.h"
 #include "nvs.h"
 #include "tab5.h"
 #include "tab5_camera.h"
@@ -87,8 +88,7 @@ static struct {
     bool siren_off;              /* 'motion siren off': silent alarms */
     volatile bool net_busy;      /* notification in flight: detector and preview pause */
     bool cam, audio, sd;
-    /* shared between detector, UI and remote (protected by mux) */
-    portMUX_TYPE mux;
+    /* shared between detector, UI and remote (protected by s_mux) */
     state_t state;
     int64_t state_until_us;      /* end of countdown / alarm */
     int64_t quiet_until_us;
@@ -112,10 +112,11 @@ static struct {
     char last_note[64];
     const char *dir;
     int next_evt;
-} s;
+} s EXT_RAM_BSS_ATTR;   /* 15 KB of state: in PSRAM, internal RAM is for Wi-Fi/TLS */
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;   /* spinlocks stay in internal RAM */
 
-#define LOCK()   taskENTER_CRITICAL(&s.mux)
-#define UNLOCK() taskEXIT_CRITICAL(&s.mux)
+#define LOCK()   taskENTER_CRITICAL(&s_mux)
+#define UNLOCK() taskEXIT_CRITICAL(&s_mux)
 
 /* ---- settings ----------------------------------------------------------------- */
 
@@ -202,8 +203,8 @@ static void add_log(const char *fmt, ...)
 
 /* ---- alarm actions ----------------------------------------------------------------- */
 
-/* The speaker is switched on only for the siren: the audio driver's buffers
- * use internal RAM that the HTTPS notification needs. */
+/* The speaker is switched on only for the siren (it sounds while the
+ * notification is sent). */
 static void siren(void)
 {
 #if MOTION_HAVE_AUDIO
@@ -302,6 +303,10 @@ static void send_notification(const char *text)
         ESP_LOGW(TAG, "webhook attempt %d failed (%s), retrying", attempt, err);
         vTaskDelay(pdMS_TO_TICKS(2000));
     }
+#if MOTION_HAVE_AUDIO
+    ESP_LOGI(TAG, "notification: %s %d, siren %s", st > 0 ? "HTTP" : "error", st,
+             tab5_audio_sounds_playing() ? "sounding" : "off");
+#endif
     tab5_camera_preview_pause(s.pv, false);
     s.net_busy = false;
     tab5_lock(-1);
@@ -353,7 +358,10 @@ static void act_task(void *arg)
         }
         free(j.jpg);
         add_log("MOTION %.1f%% -> %s", (double)j.pct, saved);
-        /* let the siren finish, then give its memory back before going online */
+        /* notify right away, while the siren sounds */
+        snprintf(text, sizeof(text), "Motion on the Tab5 at %s: %.1f%% of the watched area changed (event %lu)%s",
+                 ts, (double)j.pct, (unsigned long)j.event, j.injected ? " [test picture]" : "");
+        send_notification(text);
         while (!s.quit && esp_timer_get_time() - t0 < ALARM_MS * 1000LL) {
             vTaskDelay(pdMS_TO_TICKS(100));
         }
@@ -364,9 +372,6 @@ static void act_task(void *arg)
             s.audio = false;
         }
 #endif
-        snprintf(text, sizeof(text), "Motion on the Tab5 at %s: %.1f%% of the watched area changed (event %lu)%s",
-                 ts, (double)j.pct, (unsigned long)j.event, j.injected ? " [test picture]" : "");
-        send_notification(text);
     }
     while (xQueueReceive(s.act_q, &j, 0) == pdTRUE) {
         free(j.jpg);
@@ -708,7 +713,6 @@ static void tick(lv_timer_t *t)
 static void motion_start(lv_obj_t *screen)
 {
     memset(&s, 0, sizeof(s));
-    portMUX_INITIALIZE(&s.mux);
     s.screen = screen;
     s.zx1 = GW;
     s.zy1 = GH;
@@ -971,6 +975,8 @@ __attribute__((constructor)) static void motion_ctor(void)
 TAB5_DEMO(motion_alarm,
           .title = "Motion Alarm",
           .description = "Camera watches; siren, photo and phone alert on motion.",
-          .icon = LV_SYMBOL_EYE_OPEN,
+          .icon = LV_SYMBOL_WARNING,
+          .order = 130,
+          .group = "Camera and AI",
           .start = motion_start,
           .stop = motion_stop);

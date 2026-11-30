@@ -8,7 +8,7 @@ Two places, used with ordinary C file calls (`fopen`, `fprintf`, `fread`, `opend
 
 | Path | What | Size | Always there? |
 | --- | --- | --- | --- |
-| `/storage` | internal flash (partition `storage` in `partitions.csv`) | 7.8 MB usable | yes |
+| `/storage` | internal flash (partition `storage` in `partitions.csv`) | 3.8 MB usable | yes |
 | `/sdcard` | the microSD card | the card | only with a FAT32 card inserted |
 
 - `/storage` is formatted automatically the first time (blank boards), mounted in the
@@ -81,7 +81,7 @@ Suggested folders, so demos do not trip over each other: `<base>/<demo_name>/...
 - **Long file names need `CONFIG_FATFS_LFN_HEAP=y` in every firmware that writes**: a
   build without it creates 8.3 names (`CAMERA`, `IMG_00~1.JPG`), seen on the bench.
 - At most 8 files open at once per card / per internal area.
-- `/storage` holds 7.8 MB: fine for settings, logs and a few photos, not for video.
+- `/storage` holds 3.8 MB: fine for settings, logs and a few photos, not for video.
 - Close files before `tab5_storage_sd_unmount()`. Pulling the card out while a file
   is open for writing can lose that file (and in rare cases damage the card's
   file system); unmount first, or at least `fclose()`.

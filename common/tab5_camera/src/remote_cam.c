@@ -25,10 +25,10 @@ esp_err_t cam_orientation_save(void);
 esp_err_t cam_orientation_forget(void);
 
 #define CHUNK 4096
-/* Upload chunk: must stay below the USB serial driver's receive buffer (1 KB in
- * tab5_core): its interrupt DROPS bytes when that buffer is full, which happens
+/* Upload chunk: must stay below the USB serial driver's receive buffer (see
+ * tab5.h): its interrupt DROPS bytes when that buffer is full, which happens
  * as soon as this (low priority) task is held up by busier tasks. */
-#define IN_CHUNK 960
+#define IN_CHUNK TAB5_REMOTE_UPLOAD_CHUNK
 #define MAX_INJECT (4 * 1024 * 1024)
 
 static int s_remote_users;   /* cam start/stop from the PC */

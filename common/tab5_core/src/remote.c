@@ -86,6 +86,14 @@ void tab5_remote_add_command(const char *name, const char *help, tab5_remote_cmd
     }
 }
 
+int tab5_remote_command_count(int *max)
+{
+    if (max) {
+        *max = MAX_CMDS;
+    }
+    return s_ncmds;
+}
+
 int tab5_remote_split(char *args, char **argv, int max)
 {
     int n = 0;
@@ -255,8 +263,17 @@ static void cmd_info(const char *args)
     tab5_remote_reply("demo %s", cur ? cur->name : "-");
     tab5_remote_reply("heap_internal %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     tab5_remote_reply("heap_internal_min %u", (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+    tab5_remote_reply("heap_internal_largest %u", (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    /* DMA-capable internal RAM: what drivers, HTTPS (AES DMA) and the display need */
+    tab5_remote_reply("heap_dma %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+    tab5_remote_reply("heap_dma_min %u", (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+    tab5_remote_reply("heap_dma_largest %u", (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
     tab5_remote_reply("heap_psram %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    tab5_remote_reply("heap_psram_min %u", (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
     tab5_remote_reply("backlight %d", tab5_backlight_get());
+    tab5_remote_reply("board_version %d (%s)", tab5_board_version(), tab5_board_panel_name());
+    tab5_remote_reply("refresh_hz %.1f", tab5_display_refresh_hz());
+    tab5_remote_reply("remote_cmds %d of %d", s_ncmds, MAX_CMDS);
 }
 
 static void cmd_demos(const char *args)
@@ -358,7 +375,9 @@ static void remote_task(void *arg)
 void tab5_remote_start(void)
 {
 #if CONFIG_TAB5_REMOTE_ENABLE
-    usb_serial_jtag_driver_config_t cfg = { .tx_buffer_size = 16384, .rx_buffer_size = 1024 };
+    /* rx: the driver's interrupt DROPS bytes when this buffer is full, so uploads
+     * (fs put, cam inject) send chunks smaller than it and wait for an ack. */
+    usb_serial_jtag_driver_config_t cfg = { .tx_buffer_size = 16384, .rx_buffer_size = TAB5_REMOTE_RX_BUFFER };
     if (usb_serial_jtag_driver_install(&cfg) != ESP_OK) {
         ESP_LOGE(TAG, "USB serial driver install failed: remote control off");
         return;

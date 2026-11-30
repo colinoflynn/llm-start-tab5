@@ -43,11 +43,11 @@
 
 static const char *TAG = "pine_drop";
 
-/* tab5_core does not export the frame buffer to demos yet; this internal
- * function of tab5_core returns it (720 x 1280 RGB565). See README "Notes". */
-extern void *tab5_board_framebuffer(void);
-
-#define DEFAULT_PACE_HZ 57.3f     /* bench panel (ST7121): 70 MHz / (802 x 1524) = 57.3 Hz */
+/* Frames are paced by the panel itself by default (tab5_display_wait_vsync):
+ * one game frame per refresh, ~57 Hz on the ST7121 panel, ~48 Hz on ILI9881C.
+ * `game pace HZ` switches to a timer (0 = as fast as possible, for measuring). */
+#define PACE_VSYNC (-1.0f)
+#define DEFAULT_PACE_HZ PACE_VSYNC
 #define FB_W TAB5_SCREEN_W
 #define FB_H TAB5_SCREEN_H
 #define STRIP_H 40                /* rows of the small picture drawn at a time (19 KB) */
@@ -704,7 +704,7 @@ static void timer_cb(void *arg)
 
 static void pace_apply(float hz)
 {
-    esp_timer_stop(s.timer);
+    esp_timer_stop(s.timer);     /* hz < 0: vsync, no timer */
     if (hz > 0) {
         esp_timer_start_periodic(s.timer, (uint64_t)(1e6f / hz));
     }
@@ -772,7 +772,9 @@ static void game_task(void *arg)
             pace = s.pace_hz;
             pace_apply(pace);
         }
-        if (pace > 0) {
+        if (pace < 0) {
+            tab5_display_wait_vsync(100);
+        } else if (pace > 0) {
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(200));
         } else {
             vTaskDelay(1);                   /* unpaced: as fast as it goes (for measuring) */
@@ -827,7 +829,8 @@ static void game_task(void *arg)
             if (wait > st->max_wait_us) {
                 st->max_wait_us = wait;
             }
-            if (pace > 0 && interval > 1.5e6f / pace) {
+            float hz = pace < 0 ? tab5_display_refresh_hz() : pace;
+            if (hz > 0 && interval > 1.5e6f / hz) {
                 st->late++;
             }
         }
@@ -898,8 +901,9 @@ static void cmd_game(const char *args)
         s.sound = !strcmp(argv[1], "on");
         tab5_remote_reply("ok: sound %s%s", s.sound ? "on" : "off", s.audio_ok ? "" : " (no audio helper)");
     } else if (!strcmp(sub, "pace") && argc == 2) {
-        s.pace_hz = clampf(strtof(argv[1], NULL), 0, 240);
-        tab5_remote_reply("ok: %s", s.pace_hz > 0 ? "paced by timer" : "unpaced (as fast as possible)");
+        s.pace_hz = !strcmp(argv[1], "vsync") ? PACE_VSYNC : clampf(strtof(argv[1], NULL), 0, 240);
+        tab5_remote_reply("ok: %s (panel %.1f Hz)", s.pace_hz < 0 ? "paced by the panel (vsync)" :
+                          s.pace_hz > 0 ? "paced by timer" : "unpaced (as fast as possible)", tab5_display_refresh_hz());
     } else if (!strcmp(sub, "bench")) {
         s.bench_done = false;
         s.bench_req = true;
@@ -918,8 +922,9 @@ static void cmd_game(const char *args)
         world_t *w = s.w;
         uint32_t n = st.frames ? st.frames : 1;
         float secs = (esp_timer_get_time() - st.since_us) / 1e6f;
-        tab5_remote_reply("state %s  view %s  source %s  autoplay %s  pace %.1f Hz", GS_NAME[s.gs],
-                          s.view3d ? "3d" : "2d", s.src ? s.src : "-", s.autoplay ? "on" : "off", s.pace_hz);
+        tab5_remote_reply("state %s  view %s  source %s  autoplay %s  pace %.1f Hz%s", GS_NAME[s.gs],
+                          s.view3d ? "3d" : "2d", s.src ? s.src : "-", s.autoplay ? "on" : "off",
+                          s.pace_hz < 0 ? tab5_display_refresh_hz() : s.pace_hz, s.pace_hz < 0 ? " (vsync)" : "");
         tab5_remote_reply("fps %.1f (last 1 s)  avg %.1f  min-1s %.1f  over %.0f s, %lu frames",
                           st.fps_last, st.frames / (secs > 0 ? secs : 1), st.fps_min > 1e8f ? 0 : st.fps_min,
                           secs, (unsigned long)st.frames);
@@ -937,7 +942,7 @@ static void cmd_game(const char *args)
     } else {
         tab5_remote_reply("game start | pause | resume | title | calibrate");
         tab5_remote_reply("game tilt X Y   (X -1..1 steer left/right, Y +1 tuck .. -1 brake) | game tilt off");
-        tab5_remote_reply("game autoplay on|off | view 2d|3d | sound on|off | pace HZ (0 = unpaced) | stats [reset] | bench");
+        tab5_remote_reply("game autoplay on|off | view 2d|3d | sound on|off | pace vsync|HZ (0 = unpaced) | stats [reset] | bench");
         tab5_remote_reply("game best reset   (runs with autoplay or 'game tilt' never save a best score)");
     }
 }
@@ -958,7 +963,7 @@ static void game_start(lv_obj_t *screen)
     if (s.view_h > PD_H_MAX) {
         s.view_h = PD_H_MAX;
     }
-    s.fb = tab5_board_framebuffer();
+    s.fb = tab5_display_framebuffer();
     size_t bytes = PD_W * STRIP_H * sizeof(px_t);
     s.buf[0] = heap_caps_aligned_calloc(128, 1, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     s.buf[1] = heap_caps_aligned_calloc(128, 1, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
@@ -984,7 +989,7 @@ static void game_start(lv_obj_t *screen)
     s.imu_started = tab5_imu_start(100) == ESP_OK;
 #endif
 #if PD_HAVE_TAB5_AUDIO
-    s.audio_ok = tab5_audio_start() == ESP_OK;
+    s.audio_ok = tab5_audio_start_speaker() == ESP_OK;   /* the game needs no microphones */
 #endif
     if (!s_cmd_registered) {
         tab5_remote_add_command("game", "Pine Drop: start | tilt X Y | autoplay on|off | stats | help", cmd_game);
@@ -1049,6 +1054,7 @@ TAB5_DEMO(pine_drop,
           .title = "Pine Drop",
           .description = "Tilt to ski down an endless slope: gates, jumps, trees.",
           .icon = LV_SYMBOL_DOWNLOAD,
-          .order = 30,
+          .order = 20,
+          .group = "Start here",
           .start = game_start,
           .stop = game_stop);

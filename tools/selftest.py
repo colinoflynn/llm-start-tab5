@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""Run every demo of the tour once (or several times) and report what broke.
+
+    python tools/selftest.py                    # every demo once, screenshots in selftest-out/
+    python tools/selftest.py --passes 3         # then 2 more quick rounds (memory / crash soak)
+    python tools/selftest.py --passes 3 --full  # three full rounds (~15 min)
+    python tools/selftest.py --only camera,weather
+    python tools/selftest.py --json report.json
+
+For each demo: open it, take a screenshot, drive it a little (remote commands,
+taps on its buttons, injected camera pictures / sounds / sensor values, see
+ACTIONS below), take another screenshot, go back to the menu, read the free
+memory. The log is watched the whole time for crashes, asserts, watchdog
+messages and failed allocations.
+
+Needs the tour firmware on the Tab5 (`idf.py -C tour ...`), nothing else. It
+does not restart the board (except when a demo crashes it). Wi-Fi demos need a
+saved network (`tools/tab5.py wifi set ...`); without one they are run anyway
+and their network steps are reported as warnings.
+
+LOOK at the screenshots afterwards: the script checks that things respond, not
+that they look right. Exit code: 0 all fine, 1 a crash / reset / hang, 2 warnings.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import tab5link  # noqa: E402
+
+TESTDATA = os.path.join(HERE, "testdata")
+
+# Steps per demo. ("cmd", text[, expect]) sends a remote command, expect = a
+# substring the answer should contain (else a warning); ("tap", x, y);
+# ("drag", x1, y1, x2, y2); ("inject", jpg) / ("real",) for the camera;
+# ("sleep", s); ("shot", label). Coordinates are screen pixels (720 x 1280).
+ACTIONS = {
+    "hello_touch": [("tap", 360, 400), ("drag", 100, 900, 600, 1100), ("sleep", 0.5)],
+    "pine_drop": [("cmd", "game autoplay on", "ok"), ("cmd", "game start", "ok"), ("sleep", 4),
+                  ("cmd", "audio status", "running yes"), ("cmd", "game stats", "fps"),
+                  ("cmd", "game view 3d", "ok"), ("sleep", 2), ("shot", "3d"),
+                  ("cmd", "game view 2d", "ok"), ("cmd", "game autoplay off", "ok")],
+    "imu_level": [("cmd", "imu inject -0.17 0.10 0.98", "injecting"), ("sleep", 1), ("shot", "tilt"),
+                  ("cmd", "imu play shake", ""), ("sleep", 2), ("cmd", "imu real", "")],
+    "tone_pad": [("tap", 50, 680), ("tap", 300, 680), ("tap", 540, 680),          # piano keys
+                 ("tap", 100, 850), ("tap", 270, 850), ("tap", 440, 850), ("tap", 610, 850),   # effects
+                 ("tap", 100, 960), ("tap", 270, 960), ("tap", 440, 960), ("tap", 610, 960),
+                 ("sleep", 1), ("shot", "effects"), ("tap", 120, 1064), ("sleep", 0.5),        # Silence
+                 ("cmd", "audio test 440 600 50", "HEARD")],
+    "camera": [("inject", "scene_a.jpg"), ("sleep", 2), ("shot", "inject"), ("real",)],
+    "code_scanner": [("inject", "qr_url.jpg"), ("sleep", 4), ("cmd", "scan history", "QR"),
+                     ("shot", "qr"), ("real",)],
+    "ai_detect": [("inject", "scene_b.jpg"), ("sleep", 4), ("cmd", "detect status", "model"),
+                  ("cmd", "detect model face", ""), ("sleep", 3), ("cmd", "detect model person", ""),
+                  ("shot", "detect"), ("real",)],
+    "motion_alarm": [("inject", "scene_a.jpg"), ("cmd", "motion siren off", ""), ("cmd", "motion arm 1", ""),
+                     ("sleep", 5), ("inject", "scene_b.jpg"), ("sleep", 4),
+                     ("cmd", "motion status", "events"), ("shot", "alarm"), ("cmd", "motion disarm", ""),
+                     ("real",)],
+    "photo_reader": [("cmd", "photo status", ""), ("cmd", "photo sample on", ""), ("sleep", 2),
+                     ("shot", "sample"), ("cmd", "photo sample off", "")],
+    "sound_meter": [("cmd", "audio inject tone 1000 30", ""), ("sleep", 2), ("shot", "tone"),
+                    ("cmd", "audio inject wav claps", ""), ("sleep", 3), ("cmd", "audio real", "")],
+    "voice_recorder": [("cmd", "audio inject wav chirp", ""), ("tap", 120, 504), ("sleep", 3),   # Record
+                       ("tap", 120, 504), ("sleep", 1), ("shot", "recorded"),                 # Stop
+                       ("tap", 360, 504), ("sleep", 2),                                       # Play
+                       ("tap", 360, 680), ("tap", 600, 504), ("sleep", 1), ("shot", "deleted"),  # select, Delete
+                       ("cmd", "audio real", "")],
+    "wifi_clock": [("sleep", 2)],
+    "weather": [("cmd", "weather refresh", ""), ("sleep", 8), ("cmd", "weather", "ok 1")],
+    "web_remote": [("sleep", 2)],
+    "status_board": [("sleep", 15), ("cmd", "board", "All good")],
+    "power_monitor": [("cmd", "power inject 7.62 -850", ""), ("sleep", 2), ("shot", "inject"),
+                      ("cmd", "power real", "")],
+    "grove_io": [("cmd", "grove status", ""), ("cmd", "grove input 1", ""), ("cmd", "grove analog 1650", ""),
+                 ("sleep", 1), ("cmd", "grove input real", ""), ("cmd", "grove analog real", "")],
+    "sd_files": [("cmd", "sdfiles open /storage", ""), ("sleep", 1), ("cmd", "sdfiles status", "")],
+    "sleep_alarm": [("cmd", "sleepalarm status", "")],
+    "sys_info": [("sleep", 3), ("cmd", "sysinfo", "chip"),
+                 ("drag", 360, 1100, 360, 300), ("sleep", 1), ("tap", 160, 1214),   # scroll, "Run again"
+                 ("sleep", 4), ("shot", "bench")],
+}
+
+BAD = re.compile(r"Guru Meditation|abort\(\) was called|assert failed|Backtrace:|rst:0x|"
+                 r"task_wdt|Task watchdog|stack overflow|Failed to allocate|[Nn]ot enough memory|"
+                 r"out of memory|alloc(ation)? failed|esp-aes: Failed")
+
+
+class Run:
+    def __init__(self, port, outdir):
+        self.outdir = outdir
+        self.events = []          # (demo, log line) of suspicious lines
+        self.errors = []          # (demo, "E (...)" line)
+        self.cur = "-"
+        self.link = tab5link.Link(port, log=self.on_log)
+
+    def on_log(self, line):
+        if BAD.search(line):
+            self.events.append((self.cur, line.strip()[:200]))
+        elif re.match(r"^E \(\d+\)", line):
+            self.errors.append((self.cur, line.strip()[:200]))
+
+    def cmd(self, text, timeout=40):
+        lines, _ = self.link.command(text, timeout=timeout)
+        return lines
+
+    def info(self):
+        d = {}
+        for l in self.cmd("info", 20):
+            k, _, v = l.partition(" ")
+            d[k] = v
+        return d
+
+    def wait(self, s):
+        end = time.time() + s
+        while time.time() < end:
+            self.link.drain(quiet=0.3, limit=max(0.05, min(1.0, end - time.time())))
+
+    def shot(self, name):
+        path = os.path.join(self.outdir, name + ".png")
+        tab5link.screenshot(self.link, path, 2)
+        return path
+
+    def inject(self, jpg):
+        import camera  # tools/camera.py
+        data = open(os.path.join(TESTDATA, jpg), "rb").read()
+        self.link.s.write(f"\n@t5 cam inject {len(data)} upright\n".encode())
+        lines, ready = camera.text_lines_until(self.link, "cam", "ready ", timeout=15)
+        if not ready:
+            raise IOError("cam inject refused: %r" % lines)
+        chunk = int(ready.split()[1])
+        sent = 0
+        while sent < len(data):
+            self.link.s.write(data[sent:sent + chunk])
+            self.link.s.flush()
+            lines, ack = camera.text_lines_until(self.link, "cam", "ack ", timeout=15)
+            if not ack:
+                raise IOError("cam inject stopped: %r" % lines)
+            sent += chunk
+        lines, _ = camera.text_lines_until(self.link, "cam", None, timeout=30)
+        if not any(l.startswith("ok ") for l in lines):
+            raise IOError("cam inject not confirmed: %r" % lines)
+
+
+def run_demo(r, name, steps, full, res):
+    r.cur = name
+    res.setdefault("warnings", [])
+    t0 = time.time()
+    lines = r.cmd("launch " + name)
+    if any(l.startswith("error") for l in lines):
+        res["warnings"].append("launch: " + " ".join(lines))
+        return
+    r.wait(3)
+    heap = []
+    i = r.info()
+    if i.get("demo") != name:
+        res["warnings"].append("after launch the current demo is %r" % i.get("demo"))
+    heap.append(i)
+    if full:
+        res.setdefault("shots", []).append(r.shot("%s-1" % name))
+        for st in steps:
+            kind = st[0]
+            try:
+                if kind == "cmd":
+                    out = r.cmd(st[1])
+                    want = st[2] if len(st) > 2 else ""
+                    if any(l.startswith("error") for l in out):
+                        res["warnings"].append("%s -> %s" % (st[1], " | ".join(out)[:200]))
+                    elif want and not any(want in l for l in out):
+                        res["warnings"].append("%s: expected %r, got %s" % (st[1], want, " | ".join(out)[:200]))
+                elif kind == "tap":
+                    r.cmd("tap %d %d" % (st[1], st[2]))
+                    r.wait(0.4)
+                elif kind == "drag":
+                    r.cmd("drag %d %d %d %d 400" % st[1:5])
+                    r.wait(0.6)
+                elif kind == "inject":
+                    r.inject(st[1])
+                elif kind == "real":
+                    r.cmd("cam real")
+                elif kind == "sleep":
+                    r.wait(st[1])
+                elif kind == "shot":
+                    res["shots"].append(r.shot("%s-%s" % (name, st[1])))
+            except (IOError, TimeoutError) as e:
+                res["warnings"].append("%s: %s" % (st, e))
+        heap.append(r.info())
+        res["shots"].append(r.shot("%s-2" % name))
+    else:
+        r.wait(2)
+        heap.append(r.info())
+    r.cmd("back")
+    r.wait(1)
+    after = r.info()
+    if after.get("demo") != "-":
+        res["warnings"].append("Back did not return to the menu (demo %r)" % after.get("demo"))
+    vals = lambda k: [int(h.get(k, "0").split()[0]) for h in heap if h.get(k)]  # noqa: E731
+    res["internal_min_kb"] = min(vals("heap_internal") or [0]) // 1024
+    res["dma_min_kb"] = min(vals("heap_dma") or [0]) // 1024
+    res["internal_after_kb"] = int(after.get("heap_internal", "0")) // 1024
+    # lowest internal free since boot: if it dropped during this demo, that is its peak use
+    res["low_since_boot_kb"] = int(after.get("heap_internal_min", "0")) // 1024
+    res["dma_after_kb"] = int(after.get("heap_dma", "0")) // 1024
+    res["seconds"] = round(time.time() - t0, 1)
+    res["uptime_ms"] = int(after.get("uptime_ms", "0"))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("-p", "--port")
+    ap.add_argument("--passes", type=int, default=1, help="rounds (default 1); round 2+ only open/close")
+    ap.add_argument("--full", action="store_true", help="drive every demo in every round, not just the first")
+    ap.add_argument("--only", help="comma-separated demo names")
+    ap.add_argument("--out", default="selftest-out", help="folder for screenshots (default selftest-out/)")
+    ap.add_argument("--json", help="also write the report as JSON to this file")
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True)
+    r = Run(a.port, a.out)
+    start = r.info()
+    names = [l.split("\t")[0] for l in r.cmd("demos")]
+    if a.only:
+        want = a.only.split(",")
+        names = [n for n in names if n in want]
+    if start.get("demo") not in (None, "-"):
+        r.cmd("back")
+        r.wait(1)
+    wifi = " ".join(r.cmd("wifi status")) if "wifi" in " ".join(r.cmd("help")) else ""
+    print("Tab5: %s, %d demos, uptime %s ms, Wi-Fi: %s" % (start.get("board_version", "?"), len(names),
+                                                          start.get("uptime_ms"), wifi[:60] or "-"))
+    report = {"start": start, "passes": []}
+    hung = False
+    last_up = int(start.get("uptime_ms", "0"))
+    for p in range(a.passes):
+        results = {}
+        for n in names:
+            res = results[n] = {}
+            try:
+                run_demo(r, n, ACTIONS.get(n, [("sleep", 2)]), p == 0 or a.full, res)
+            except TimeoutError as e:
+                res.setdefault("warnings", []).append("NO ANSWER (hang?): %s" % e)
+                hung = True
+                r.wait(5)
+            up = res.get("uptime_ms", last_up)
+            if up and up < last_up:
+                res.setdefault("warnings", []).append("THE BOARD RESTARTED (uptime went back)")
+                hung = True
+            last_up = up or last_up
+            mark = "ok  " if not res.get("warnings") else "WARN"
+            print("%s pass %d %-15s internal %4s KB  dma %4s KB  (sampled)  low since boot %4s KB  "
+                  "after back: %4s / %4s KB  %5ss" % (
+                      mark, p + 1, n, res.get("internal_min_kb", "?"), res.get("dma_min_kb", "?"),
+                      res.get("low_since_boot_kb", "?"), res.get("internal_after_kb", "?"),
+                      res.get("dma_after_kb", "?"), res.get("seconds", "?")))
+            for w in res.get("warnings", []):
+                print("       - " + w)
+        report["passes"].append(results)
+    end = r.info()
+    report["end"] = end
+    report["log_problems"] = r.events
+    report["log_errors"] = r.errors
+    print("\nEnd: internal free %s, dma free %s, psram free %s, internal min since boot %s" % (
+        end.get("heap_internal"), end.get("heap_dma"), end.get("heap_psram"), end.get("heap_internal_min")))
+    if r.events:
+        print("\nLog lines that look like trouble:")
+        for d, l in r.events:
+            print("  [%s] %s" % (d, l))
+    errs = {}
+    for d, l in r.errors:
+        k = re.sub(r"^E \(\d+\) ", "", l)
+        errs.setdefault((d, k), 0)
+        errs[(d, k)] += 1
+    if errs:
+        print("\nE (error) log lines, by demo (some are harmless, see CLAUDE.md):")
+        for (d, k), c in sorted(errs.items()):
+            print("  [%s] %dx %s" % (d, c, k))
+    print("\nScreenshots: %s/ (look at them)" % a.out)
+    if a.json:
+        with open(a.json, "w") as f:
+            json.dump(report, f, indent=1)
+    warn = any(res.get("warnings") for ps in report["passes"] for res in ps.values())
+    sys.exit(1 if (hung or r.events) else 2 if warn else 0)
+
+
+if __name__ == "__main__":
+    main()

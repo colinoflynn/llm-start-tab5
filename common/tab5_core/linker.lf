@@ -1,0 +1,9 @@
+# Placement scheme used by linker.lf files of this repo (and by ESP-IDF's own
+# lwIP fragment) to put a library's zero-initialised data (.bss) in PSRAM instead
+# of internal RAM. ESP-IDF defines it only in esp_wifi, which is not part of
+# ESP32-P4 builds (the P4 has no Wi-Fi of its own), so it is defined here.
+# Needs CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y (repo sdkconfig.defaults).
+[scheme:extram_bss]
+entries:
+    bss -> extern_ram
+    common -> extern_ram

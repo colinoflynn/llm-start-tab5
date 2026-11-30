@@ -267,6 +267,7 @@ TAB5_DEMO(imu_level,
           .title = "Level & Motion",
           .description = "Bubble level, shake to change colour, turns with the tablet.",
           .icon = LV_SYMBOL_GPS,
-          .order = 20,
+          .order = 30,
+          .group = "Start here",
           .start = level_start,
           .stop = level_stop);

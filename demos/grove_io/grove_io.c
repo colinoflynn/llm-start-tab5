@@ -660,6 +660,7 @@ TAB5_DEMO(grove_io,
           .title = "Pins & Grove",
           .description = "Blink, read a button, dim, measure volts, scan I2C.",
           .icon = LV_SYMBOL_SHUFFLE,
-          .order = 40,
+          .order = 410,
+          .group = "Sensors and pins",
           .start = grove_start,
           .stop = grove_stop);

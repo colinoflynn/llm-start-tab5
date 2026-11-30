@@ -1,0 +1,4 @@
+# ESP32-P4 chip revision v0.x / v1.x (every Tab5 sold until 2026 has one; the
+# bench unit is v1.3). Selected by cmake/tab5.cmake (TAB5_CHIP_REV=v1, default).
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_ESP32P4_REV_MIN_100=y

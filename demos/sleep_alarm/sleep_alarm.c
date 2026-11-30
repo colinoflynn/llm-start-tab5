@@ -700,6 +700,7 @@ TAB5_DEMO(sleep_alarm,
           .title = "Sleep & Alarm",
           .description = "Clock chip alarm, countdown, light/deep sleep and wake-up.",
           .icon = LV_SYMBOL_BELL,
-          .order = 70,
+          .order = 510,
+          .group = "Board and files",
           .start = sleep_alarm_start,
           .stop = sleep_alarm_stop);

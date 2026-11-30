@@ -6,5 +6,5 @@ idf_component_register(
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "src"
     REQUIRES tab5_core
-    PRIV_REQUIRES espressif__m5stack_tab5 espressif__esp_codec_dev esp_driver_i2s
+    PRIV_REQUIRES espressif__m5stack_tab5 espressif__esp_codec_dev esp_driver_i2s esp_driver_i2c
 )

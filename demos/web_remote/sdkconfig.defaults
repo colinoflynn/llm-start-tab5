@@ -1,5 +1,0 @@
-# LVGL's QR code widget (shows the board's web address as a QR code). Harmless
-# for other demos: it only adds a little code when used.
-CONFIG_LV_USE_QRCODE=y
-# TLS (HTTPS) buffers in PSRAM instead of scarce internal RAM (same line in each network demo).
-CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y

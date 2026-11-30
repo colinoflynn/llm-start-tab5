@@ -582,5 +582,7 @@ TAB5_DEMO(voice_recorder,
           .title = "Voice Recorder",
           .description = "Record, play back and see your voice; saves to SD if present.",
           .icon = LV_SYMBOL_VOLUME_MAX,
+          .order = 210,
+          .group = "Sound",
           .start = recorder_start,
           .stop = recorder_stop);

@@ -895,6 +895,8 @@ __attribute__((constructor)) static void photo_reader_register_boot(void)
 TAB5_DEMO(photo_reader,
           .title = "Photo Reader",
           .description = "Point, tap, get text back: read labels, describe, ask (Claude API).",
-          .icon = LV_SYMBOL_EYE_OPEN,
+          .icon = LV_SYMBOL_FILE,
+          .order = 140,
+          .group = "Camera and AI",
           .start = photo_reader_start,
           .stop = photo_reader_stop);
