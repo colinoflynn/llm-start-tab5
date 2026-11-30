@@ -458,6 +458,8 @@ static void stream_close(void)
  * (demos: "Camera did not start (ESP_FAIL)" / "Camera not found").
  * Switching the stored white balance off before STREAMON makes the stream
  * start with a neutral matrix; the IPA sets fresh gains within a few frames.
+ * Only used while colour matrix fitting (ccm_fit.c) is off: with fitting the
+ * stored gains always fit, and resetting them is harmful (see stream_open).
  */
 static void isp_wb_reset(void)
 {
@@ -543,7 +545,15 @@ static esp_err_t stream_open(const tab5_camera_config_t *cfg)
         }
     }
     int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-    isp_wb_reset();   /* see above: else a stored out-of-range white balance blocks STREAMON */
+    /* With fitting on (ccm_fit.c) a stored white balance cannot block STREAMON, and it
+     * must be KEPT: the IPA re-sends gains only when they change, so after a reset
+     * a restarted camera in unchanged light stayed without white balance (yellow;
+     * seen on the bench). Without fitting, reset as before. */
+    cam_ccm_stats_t ccm;
+    cam_ccm_get_stats(&ccm);
+    if (!ccm.fit_on) {
+        isp_wb_reset();   /* see above: else a stored out-of-range white balance blocks STREAMON */
+    }
     if (ioctl(S.fd, VIDIOC_STREAMON, &type) != 0) {
         err = ESP_FAIL;
         note_fail("VIDIOC_STREAMON", err);
@@ -657,6 +667,54 @@ void tab5_camera_stop(void)
     stream_close();
     ESP_LOGI(TAG, "camera stopped, buffers freed");
     xSemaphoreGive(S.life);
+}
+
+/* For `cam stats`: one control of the camera device (exposure, gain), -1 if
+ * not available. The ISP pipeline task sets these; reading is harmless. */
+int cam_sensor_ctrl(uint32_t id)
+{
+    int v = -1;
+    xSemaphoreTake(S.life, portMAX_DELAY);
+    if (S.fd >= 0) {
+        struct v4l2_ext_control c = { .id = id };
+        struct v4l2_ext_controls cs = { .ctrl_class = V4L2_CTRL_ID2CLASS(id), .count = 1, .controls = &c };
+        if (ioctl(S.fd, VIDIOC_G_EXT_CTRLS, &cs) == 0) {
+            v = c.value;
+        }
+    }
+    xSemaphoreGive(S.life);
+    return v;
+}
+
+/* For `cam stats`: white-balance gains and colour matrix esp_video holds for the
+ * ISP (what the auto white balance / IPA asked for; on P4 < v3 the ISP applies
+ * matrix x gains, see ccm_fit.c). */
+esp_err_t cam_isp_wb_ccm(float *red_gain, float *blue_gain, bool *wb_on, float ccm[3][3], bool *ccm_on)
+{
+    int fd = open(ESP_VIDEO_ISP1_DEVICE_NAME, O_RDWR);
+    if (fd < 0) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    esp_video_isp_wb_t wb = { 0 };
+    esp_video_isp_ccm_t cm = { 0 };
+    struct v4l2_ext_control c[2] = {
+        { .id = V4L2_CID_USER_ESP_ISP_WB, .size = sizeof(wb), .p_u8 = (uint8_t *)&wb },
+        { .id = V4L2_CID_USER_ESP_ISP_CCM, .size = sizeof(cm), .p_u8 = (uint8_t *)&cm },
+    };
+    esp_err_t err = ESP_OK;
+    for (int i = 0; i < 2; i++) {
+        struct v4l2_ext_controls cs = { .ctrl_class = V4L2_CTRL_CLASS_USER, .count = 1, .controls = &c[i] };
+        if (ioctl(fd, VIDIOC_G_EXT_CTRLS, &cs) != 0) {
+            err = ESP_FAIL;
+        }
+    }
+    close(fd);
+    *red_gain = wb.red_gain;
+    *blue_gain = wb.blue_gain;
+    *wb_on = wb.enable;
+    *ccm_on = cm.enable;
+    memcpy(ccm, cm.matrix, sizeof(cm.matrix));
+    return err;
 }
 
 bool tab5_camera_running(void)

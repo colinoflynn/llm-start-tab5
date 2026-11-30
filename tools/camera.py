@@ -11,6 +11,10 @@
     python tools/camera.py orient 270 1 0 --save   # rotation (CCW), mirror left-right, mirror up-down
     python tools/camera.py orient reset            # back to the build's default
     python tools/camera.py start | stop            # keep the camera on without a demo (tests)
+    python tools/camera.py stats [reset]           # colour check: centre R G B, white balance, colour matrix
+    python tools/camera.py ccm [off | fit [PCT]]   # colour matrix fitting (P4 < v3.0) off / on, for comparisons
+    python tools/camera.py light 255 255 255 [PCT] # whole screen one colour (a light for tests) | light off
+    python tools/camera.py awb [ipa | patch]       # test: white balance from the IPA, or from the white patches' raw colour
 
 Injection: the picture replaces the sensor's frames for EVERY camera user (the
 preview, motion detection, barcode reading, ...) until `real` (or a reboot).
@@ -169,6 +173,18 @@ def main():
     p.add_argument("args", nargs="*")
     p.set_defaults(fn=simple("start"))
     sp.add_parser("stop", help="undo `start`").set_defaults(fn=simple("stop"))
+    p = sp.add_parser("stats", help="colour check: mean R G B of the frame centre, white-balance gains, colour matrix")
+    p.add_argument("args", nargs="*")
+    p.set_defaults(fn=simple("stats"))
+    p = sp.add_parser("ccm", help="colour matrix fitting: off (driver default) | fit [MIN_BRIGHTNESS_PCT]")
+    p.add_argument("args", nargs="*")
+    p.set_defaults(fn=simple("ccm"))
+    p = sp.add_parser("awb", help="test: white balance from the IPA (ipa, normal) or straight from the white patches (patch)")
+    p.add_argument("args", nargs="*")
+    p.set_defaults(fn=simple("awb"))
+    p = sp.add_parser("light", help="whole screen one colour: R G B [BACKLIGHT_PCT] | off")
+    p.add_argument("args", nargs="*")
+    p.set_defaults(fn=simple("light"))
     a = ap.parse_args()
     log = (lambda l: print("log:", l, file=sys.stderr)) if a.log else None
     with tab5link.Link(a.port, log=log) as link:

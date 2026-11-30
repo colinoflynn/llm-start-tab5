@@ -57,7 +57,7 @@ python tools/tab5.py info | demos | launch NAME | back | help  # help lists ever
 python tools/tab5.py wifi status | scan | set "SSID" "PASSWORD" | test | forget
 python tools/tab5.py tz "AST4ADT,M3.2.0,M11.1.0"               # time zone (POSIX TZ); default Halifax, NS
 python tools/files.py ls /storage | get PATH | put LOCAL /storage/x | rm PATH
-python tools/camera.py inject pic.jpg | real | grab -o seen.jpg | orient [ROT MX MY --save]
+python tools/camera.py inject pic.jpg | real | grab -o seen.jpg | orient [ROT MX MY --save] | stats
 python tools/selftest.py [--passes 3 --full] [--only a,b]  # run every demo, drive it, report what broke (~5 min/pass)
                                                     # + camera re-open check (~3 min); --camera-cycle-only for just that
 python tools/tab5.py texts                          # visible text labels of the current screen (error messages)
@@ -193,13 +193,17 @@ Injection (test without a person): `camera.py inject` (camera sees a picture,
 - `camera.py inject` pictures are stretched to 720x1280: use portrait 9:16 images.
 - Orientation default 270 deg, not yet checked against a real scene: `camera.py orient ... --save`.
 - Test the camera with the REAL sensor too, and re-open it from another camera demo: injected
-  pictures hide sensor/ISP problems. Field bug in v1.0: on P4 < v3.0 the auto white balance can
-  ask for a gain that pushes the ISP colour matrix past 4.0 (`ISP_CCM: Matrix[2][2] value 6.2 is
-  out of range`, dim or tinted scene); esp_video kept it and the NEXT `VIDIOC_STREAMON` failed
-  until reboot. tab5_camera resets the stored white balance before every stream start. The
-  `ISP_CCM ... out of range` / `ISP: failed to set white balance` lines while streaming remain
-  (harmless: the ISP keeps the last valid colours). `cam status` shows `starts N failed M`
-  and `last_error` (the driver call that failed).
+  pictures hide sensor/ISP problems. Colours on P4 < v3.0: the ISP has no white-balance stage, so
+  esp_video multiplies the white-balance gains into the colour matrix (CCM), whose entries must stay
+  within +-4. With the SC202CS tuning that fails in most light (`ISP_CCM: Matrix[2][2] value 6.2 is
+  out of range`); the ISP kept the old/identity matrix: green picture, and in v1.0 the next
+  `VIDIOC_STREAMON` failed. tab5_camera now fits the matrix into range (src/ccm_fit.c, linker
+  `--wrap` of `esp_isp_ccm_configure`, no managed component edited; Kconfig `TAB5_CAMERA_CCM_FIT`
+  / `_MIN_SCALE`). Keep the stored white balance across restarts: the IPA re-sends gains only when
+  they change (a reset left a restarted camera yellow); only with fitting off is it reset at start.
+  `camera.py stats` shows centre R G B, gains, requested/applied matrix and `rejected` (should stay
+  0); `camera.py ccm off|fit` switches the fitting for comparisons; `camera.py light R G B` turns the
+  screen into a light. `cam status` shows `starts N failed M` and `last_error`.
 - Photo save: ~190 ms JPEG encode + ~1.2 s write to internal flash.
 
 **Audio**

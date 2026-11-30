@@ -6,6 +6,14 @@
  *   cam grab [upright|raw] [Q]     current frame as JPEG (starts the camera briefly if off)
  *   cam orient [ROT MX MY [save]]  show / set preview orientation; "cam orient reset"
  *   cam start [MODE] | cam stop    hold the camera on from the PC (for tests)
+ *   cam stats [reset]              colour check: mean R G B of the frame centre, the
+ *                                  white-balance gains and colour matrix asked for and
+ *                                  applied, refused matrix updates (see ccm_fit.c)
+ *   cam ccm [off | fit [PCT]]      colour matrix fitting off (driver default) / on
+ *   cam awb [ipa | patch]          test: white balance from the IPA (normal) or straight
+ *                                  from the raw colour of the AWB white patches
+ *   cam light R G B [PCT] | off    whole screen one colour at PCT backlight (a light
+ *                                  source for colour tests on a dark bench)
  */
 #include <string.h>
 #include <stdlib.h>
@@ -16,6 +24,8 @@
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "esp_rom_crc.h"
+#include "linux/videodev2.h"
+#include "lvgl.h"
 #include "driver/usb_serial_jtag.h"
 #include "tab5.h"
 #include "tab5_camera.h"
@@ -172,6 +182,136 @@ out:
     }
 }
 
+
+/* Mean R G B (0..255) of a rectangle of an RGB565 frame, every 4th pixel. */
+static void mean_rgb(const tab5_cam_frame_t *f, int x0, int y0, int x1, int y1, float out[3])
+{
+    uint64_t r = 0, g = 0, b = 0, n = 0;
+    for (int y = y0; y < y1; y += 4) {
+        const uint16_t *row = f->pixels + (size_t)y * f->stride;
+        for (int x = x0; x < x1; x += 4) {
+            uint16_t p = row[x];
+            r += p >> 11;
+            g += (p >> 5) & 0x3f;
+            b += p & 0x1f;
+            n++;
+        }
+    }
+    if (!n) {
+        out[0] = out[1] = out[2] = 0;
+        return;
+    }
+    out[0] = r * 255.0f / 31 / n;
+    out[1] = g * 255.0f / 63 / n;
+    out[2] = b * 255.0f / 31 / n;
+}
+
+static void reply_matrix(const char *name, const float m[3][3], const char *tail)
+{
+    tab5_remote_reply("%s %.3f %.3f %.3f  %.3f %.3f %.3f  %.3f %.3f %.3f%s", name,
+                      m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2], tail);
+}
+
+static void do_stats(bool reset)
+{
+    tab5_camera_status_t st;
+    tab5_camera_get_status(&st);
+    tab5_remote_reply("running %d settled %d injected %d mean_luma %d fps %.1f", st.running, st.settled,
+                      st.injected, st.mean_luma, st.fps);
+    if (st.running) {
+        tab5_cam_frame_t f = { 0 };
+        if (tab5_camera_get_frame(&f, 0, 1000) == ESP_OK) {
+            float c[3], a[3];
+            mean_rgb(&f, f.width / 3, f.height / 3, f.width * 2 / 3, f.height * 2 / 3, c);
+            mean_rgb(&f, 0, 0, f.width, f.height, a);
+            bool inj = f.injected;
+            tab5_camera_release_frame(&f);
+            tab5_remote_reply("centre_rgb %.1f %.1f %.1f rg %.3f bg %.3f%s", c[0], c[1], c[2],
+                              c[1] > 0.5f ? c[0] / c[1] : 0, c[1] > 0.5f ? c[2] / c[1] : 0,
+                              inj ? " (TEST PICTURE)" : "");
+            tab5_remote_reply("frame_rgb %.1f %.1f %.1f rg %.3f bg %.3f", a[0], a[1], a[2],
+                              a[1] > 0.5f ? a[0] / a[1] : 0, a[1] > 0.5f ? a[2] / a[1] : 0);
+        } else {
+            tab5_remote_reply("centre_rgb - (no frame)");
+        }
+        tab5_remote_reply("sensor gain_index %d", cam_sensor_ctrl(V4L2_CID_GAIN));
+    }
+    cam_ipa_seen_t ip;
+    cam_ipa_get_seen(&ip);
+    tab5_remote_reply("ipa runs %lu gain_updates %lu exposure_us %lu sensor_gain %.2f", (unsigned long)ip.runs,
+                      (unsigned long)ip.gain_updates, (unsigned long)ip.exposure_us, ip.sensor_gain);
+    tab5_remote_reply("awb_stats white_patches %lu raw_rg %.3f raw_bg %.3f raw_g %.1f -> gains red %.3f blue %.3f",
+                      (unsigned long)ip.awb_counted, ip.awb_rg, ip.awb_bg, ip.awb_g, ip.red_gain, ip.blue_gain);
+    float rg = 0, bg = 0, ccm[3][3] = { 0 };
+    bool wb_on = false, ccm_on = false;
+    if (cam_isp_wb_ccm(&rg, &bg, &wb_on, ccm, &ccm_on) == ESP_OK) {
+        tab5_remote_reply("awb_gains on %d red %.3f blue %.3f", wb_on, rg, bg);
+        reply_matrix("ipa_ccm", ccm, ccm_on ? "" : " (off)");
+    } else {
+        tab5_remote_reply("awb_gains - (ISP device not available)");
+    }
+    cam_ccm_stats_t cs;
+    cam_ccm_get_stats(&cs);
+    tab5_remote_reply("ccm fit %d min_scale %d limit %.0f calls %lu over %lu fitted %lu rejected %lu worst %.2f last_err %s",
+                      cs.fit_on, cs.min_scale_pct, cs.limit, (unsigned long)cs.calls, (unsigned long)cs.over,
+                      (unsigned long)cs.fitted, (unsigned long)cs.rejected, cs.worst_max, esp_err_to_name(cs.last_err));
+    char tail[48];
+    snprintf(tail, sizeof(tail), " max %.2f", cs.requested_max);
+    reply_matrix("ccm_requested", cs.requested, tail);
+    snprintf(tail, sizeof(tail), " saturation %.2f brightness %.2f", cs.alpha, cs.scale);
+    reply_matrix("ccm_applied", cs.applied, tail);
+    if (reset) {
+        cam_ccm_reset_counts();
+        tab5_remote_reply("counts reset");
+    }
+}
+
+static lv_obj_t *s_light;
+static int s_light_prev_bl = -1;
+
+static void do_light(int argc, char **argv)
+{
+    if (argc >= 2 && strcmp(argv[1], "off") == 0) {
+        if (tab5_lock(2000)) {
+            if (s_light) {
+                lv_obj_delete(s_light);
+                s_light = NULL;
+            }
+            tab5_unlock();
+        }
+        if (s_light_prev_bl >= 0) {
+            tab5_backlight_set(s_light_prev_bl);
+            s_light_prev_bl = -1;
+        }
+        tab5_remote_reply("light off");
+        return;
+    }
+    if (argc < 4) {
+        tab5_remote_reply("error usage: cam light R G B [BACKLIGHT_PCT] | off");
+        return;
+    }
+    int r = atoi(argv[1]), g = atoi(argv[2]), b = atoi(argv[3]);
+    int pct = argc >= 5 ? atoi(argv[4]) : 100;
+    if (!tab5_lock(2000)) {
+        tab5_remote_reply("error display busy");
+        return;
+    }
+    if (!s_light) {
+        s_light = lv_obj_create(lv_layer_top());
+        lv_obj_remove_style_all(s_light);
+        lv_obj_set_size(s_light, LV_PCT(100), LV_PCT(100));
+        lv_obj_set_style_bg_opa(s_light, LV_OPA_COVER, 0);
+        lv_obj_remove_flag(s_light, LV_OBJ_FLAG_CLICKABLE);
+    }
+    lv_obj_set_style_bg_color(s_light, lv_color_make(r, g, b), 0);
+    tab5_unlock();
+    if (s_light_prev_bl < 0) {
+        s_light_prev_bl = tab5_backlight_get();
+    }
+    tab5_backlight_set(pct);
+    tab5_remote_reply("light %d %d %d backlight %d", r, g, b, pct);
+}
+
 static void cmd_cam(const char *args)
 {
     char *line = strdup(args ? args : "");
@@ -229,14 +369,35 @@ static void cmd_cam(const char *args)
         } else {
             tab5_remote_reply("error the PC holds no camera user (cam start first)");
         }
+    } else if (strcmp(sub, "stats") == 0) {
+        do_stats(argc >= 2 && strcmp(argv[1], "reset") == 0);
+    } else if (strcmp(sub, "ccm") == 0) {
+        if (argc >= 2) {
+            bool on = strcmp(argv[1], "off") != 0;
+            cam_ccm_stats_t cs;
+            cam_ccm_get_stats(&cs);
+            cam_ccm_set(on, argc >= 3 ? atoi(argv[2]) : cs.min_scale_pct);
+        }
+        cam_ccm_stats_t cs;
+        cam_ccm_get_stats(&cs);
+        tab5_remote_reply("ccm fit %d min_scale %d", cs.fit_on, cs.min_scale_pct);
+    } else if (strcmp(sub, "awb") == 0) {
+        if (argc >= 2) {
+            cam_awb_set_patch(strcmp(argv[1], "patch") == 0);
+        }
+        tab5_remote_reply("awb %s", cam_awb_get_patch() ? "patch" : "ipa");
+    } else if (strcmp(sub, "light") == 0) {
+        do_light(argc, argv);
     } else {
         tab5_remote_reply("error usage: cam status | inject SIZE [upright|raw] | real | grab [upright|raw] [Q] | "
-                          "orient [ROT MX MY [save]] | orient reset | start [MODE] | stop");
+                          "orient [ROT MX MY [save]] | orient reset | start [MODE] | stop | stats [reset] | "
+                          "ccm [off|fit [PCT]] | awb [ipa|patch] | light R G B [PCT]|off");
     }
     free(line);
 }
 
 __attribute__((constructor)) static void cam_remote_ctor(void)
 {
-    tab5_remote_add_command("cam", "status | inject SIZE [raw] | real | grab [raw] [Q] | orient ... | start | stop", cmd_cam);
+    tab5_remote_add_command("cam", "status | inject SIZE [raw] | real | grab [raw] [Q] | orient ... | start | stop | stats | ccm | awb | light",
+                            cmd_cam);
 }

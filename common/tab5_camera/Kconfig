@@ -17,4 +17,26 @@ menu "Tab5 camera helper"
         bool "Mirror the preview top-bottom"
         default n
 
+    config TAB5_CAMERA_CCM_FIT
+        bool "Fit the ISP colour matrix into the hardware range (white balance on P4 < v3.0)"
+        default y
+        help
+            On ESP32-P4 below v3.0 the white-balance gains are multiplied into the
+            ISP colour matrix, whose entries must stay within +-4. With the
+            SC202CS tuning that is exceeded in most light, the driver then refuses
+            the matrix and the picture stays green. With this option the matrix
+            is brought into range (less brightness / saturation, white stays
+            white) instead. Can be switched at run time: `cam ccm off|fit [PCT]`.
+            No effect on v3.x chips (separate gain stage, range +-16).
+
+    config TAB5_CAMERA_CCM_MIN_SCALE
+        int "Colour matrix fitting: lowest brightness kept before saturation is reduced (percent)"
+        range 0 100
+        default 80
+        help
+            100: never darker, only less colourful. 0: always full colour, darker
+            picture in warm or very blue light (down to 25 % at 2300 K). 80: daylight
+            keeps full colour (at most ~20 % darker), indoor ~3000 K light keeps
+            ~80 % of the colour correction, very warm bulbs mostly white balance only.
+
 endmenu

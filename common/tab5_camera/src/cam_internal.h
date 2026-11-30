@@ -31,3 +31,43 @@ float cam_preview_best_fps(void);
 
 esp_err_t cam_ppa_private(const uint16_t *src, int src_w, int src_h, uint16_t *dst, int dst_w, int dst_h,
                           int rotation, bool mirror_x, bool mirror_y);
+
+/* Colour matrix fitting (ccm_fit.c): esp_video's CCM updates pass through it. */
+typedef struct {
+    bool fit_on;                /* fitting active (else the driver's behaviour: reject) */
+    int min_scale_pct;          /* brightness that may be given up before saturation */
+    uint32_t calls;             /* CCM updates seen */
+    uint32_t over;              /* ... with an entry beyond the hardware limit */
+    uint32_t fitted;            /* ... changed by the fitting */
+    uint32_t rejected;          /* ... refused by the driver (should stay 0 with fitting on) */
+    esp_err_t last_err;
+    float requested[3][3];      /* last matrix esp_video asked for (CCM x white-balance gains on P4 < v3) */
+    float requested_max;
+    float worst_max;            /* largest entry asked for since the counts were reset */
+    float applied[3][3];        /* last matrix the ISP accepted */
+    float alpha, scale;         /* saturation kept / brightness kept for the last accepted one */
+    float limit;                /* hardware limit (4 on P4 < v3, 16 on v3) */
+} cam_ccm_stats_t;
+void cam_ccm_get_stats(cam_ccm_stats_t *out);
+void cam_ccm_set(bool fit_on, int min_scale_pct);
+void cam_ccm_reset_counts(void);
+
+/* `cam stats` helpers (camera.c) */
+int cam_sensor_ctrl(uint32_t id);
+esp_err_t cam_isp_wb_ccm(float *red_gain, float *blue_gain, bool *wb_on, float ccm[3][3], bool *ccm_on);
+
+/* What the IPA (auto exposure / white balance) saw and answered last (ccm_fit.c). */
+typedef struct {
+    uint32_t runs;              /* IPA runs (one per statistics frame) */
+    uint32_t gain_updates;      /* runs that set new white-balance gains */
+    uint32_t awb_counted;       /* white patches the AWB statistics found (IPA needs >= 1200) */
+    float awb_rg, awb_bg;       /* raw R/G and B/G of those patches (before any gain) */
+    float awb_g;                /* their mean raw green level */
+    float red_gain, blue_gain;  /* last gains the IPA set */
+    uint32_t exposure_us;       /* last exposure the IPA set */
+    float sensor_gain;          /* last sensor gain the IPA set */
+} cam_ipa_seen_t;
+void cam_ipa_get_seen(cam_ipa_seen_t *out);
+/* Test mode: white-balance gains straight from the AWB white patches (`cam awb patch`). */
+void cam_awb_set_patch(bool on);
+bool cam_awb_get_patch(void);
