@@ -31,6 +31,11 @@ docs/                 getting-started, troubleshooting, adding-a-demo, hands-on-
 A new demo = a new folder in `demos/`; the tour finds it by itself (menu order/heading:
 `.order`, `.group` in `TAB5_DEMO`). Rules and API: `docs/adding-a-demo.md` (read before writing a demo).
 
+The menu shows a small tagline under its title (`TAB5_MENU_TAGLINE` at the top of
+`common/tab5_core/src/app.c`). The first time you add or change something for the user,
+also change it once: "A custom board by <name>" if you know their name, otherwise `""`
+(no line). If it is no longer the default text, leave it alone. No need to ask; one line in your summary.
+
 ## Commands (run from the repo root)
 
 Claude Code's shell keeps no state, so activate ESP-IDF in every command:
@@ -55,14 +60,20 @@ python tools/screenshot.py -o shot.png [--scale 2]  # the screen as PNG: LOOK at
 python tools/touch.py tap X Y | drag X1 Y1 X2 Y2 --ms 300      # x 0..719, y 0..1279
 python tools/tab5.py info | demos | launch NAME | back | help  # help lists every remote command
 python tools/tab5.py wifi status | scan | set "SSID" "PASSWORD" | test | forget
+python tools/tab5.py wifi ps status | on | off | default        # Wi-Fi power save (default off, see traps)
+python tools/tab5.py wifi reconnect                            # drop and re-join the network (tests)
+python tools/tab5.py wifi rtt http://HOST:PORT/ 20             # 20 plain-HTTP fetches, times in ms
 python tools/tab5.py tz "AST4ADT,M3.2.0,M11.1.0"               # time zone (POSIX TZ); default Halifax, NS
 python tools/files.py ls /storage | get PATH | put LOCAL /storage/x | rm PATH
 python tools/camera.py inject pic.jpg | real | grab -o seen.jpg | orient [ROT MX MY --save] | stats
 python tools/selftest.py [--passes 3 --full] [--only a,b]  # run every demo, drive it, report what broke (~5 min/pass)
-                                                    # + camera re-open check (~3 min); --camera-cycle-only for just that
+                                                    # + network check (~1.5 min; --network-only) + camera re-open
+                                                    # check (~3 min; --camera-cycle-only)
 python tools/tab5.py texts                          # visible text labels of the current screen (error messages)
 python prebuilt/flash.py [-p PORT]                  # flash a release image, keeps saved Wi-Fi
 setup/setup.sh                                       # (re)install ESP-IDF; safe to re-run
+# env.sh / env.ps1 work without setup having run if ESP-IDF 5.5 is already installed
+# ($IDF_PATH, ~/esp/esp-idf-v5.5.6, ~/esp/esp-idf, ...): never source ESP-IDF's export.sh yourself
 ```
 
 Port: the tools find the Tab5 alone if it is the only Espressif USB device (id 303a),
@@ -93,8 +104,8 @@ Injection (test without a person): `camera.py inject` (camera sees a picture,
 |---|---|
 | `tab5.h` | `tab5_lock/unlock` (LVGL from your tasks), backlight, `tab5_touch_read` (all fingers), RTC + time zone, `tab5_log_heap`, `tab5_board_version()`, `tab5_display_framebuffer/refresh_hz/wait_vsync`, `tab5_remote_add_command/reply`, `tab5_app_on_start` |
 | `tab5_demo.h` | `TAB5_DEMO(name, .title, .description, .icon, .order, .group, .start, .stop)`, `tab5_demo_launch/back` |
-| `tab5_wifi.h` | `tab5_wifi_connect(ms)`, state/listeners, scan, `tab5_time_sync`, `tab5_http_get`, `tab5_wifi_picker_create`, `tab5_wifi_started`, C6 version |
-| `tab5_net.h` | `tab5_net_get_json`, `tab5_net_post_json`, `tab5_net_request` (any method/headers), JSON path helpers, `tab5_net_server_start` (web server), `tab5_net_device_id` |
+| `tab5_wifi.h` | `tab5_wifi_connect(ms)`, state/listeners, scan, `tab5_time_sync`, `tab5_http_get`, `tab5_wifi_picker_create`, `tab5_wifi_started`, C6 version, `tab5_wifi_set_power_save` |
+| `tab5_net.h` | `tab5_net_get_json`, `tab5_net_post_json`, `tab5_net_request` (any method/headers), JSON path helpers, `tab5_net_server_start/stop` (web server), `tab5_net_device_id` |
 | `tab5_camera.h` | `tab5_camera_start/stop`, `get_frame/release_frame`, preview widget + overlay, grey/crop for vision, JPEG encode/decode/save, `tab5_camera_ppa` (scale/rotate) |
 | `tab5_audio.h` | `tab5_audio_start` (mics+speaker) / `start_speaker` (speaker only), mic readers, `tone/tone_ex/play_wav/play_file`, volume/gain, dBFS, spectrum |
 | `tab5_imu.h` | `tab5_imu_start(hz)`, `tab5_imu_read` (g and deg/s in screen axes) |
@@ -216,6 +227,17 @@ Injection (test without a person): `camera.py inject` (camera sees a picture,
   "update" the C6.
 - Sockets / http server before Wi-Fi is up = "Invalid mbox" reboot loop: use `tab5_net_server_start`.
 - First HTTPS right after connecting can fail: retry once.
+- **Slow or lost replies (seconds, often ~4.3 s; ping loses most) -> Wi-Fi power save.** ESP-IDF's
+  default (MIN_MODEM) made LAN round trips 4.3 s median with losses (41 ms with it off). tab5_wifi
+  turns it OFF by default (Kconfig `TAB5_WIFI_POWER_SAVE_*`), re-applied at every Wi-Fi start and
+  reconnect; the log says `power save off (...): esp_wifi_set_ps -> ESP_OK, the C6 reports off`.
+  `tab5.py wifi ps status` reads it back from the C6; `wifi ps on` for battery projects (saved on
+  the Tab5; battery cost of "off" NOT measured, no battery on the bench). Never call
+  `esp_wifi_set_ps` in a demo: use `tab5_wifi_set_power_save()`. `selftest.py --network-only` checks it.
+- Web servers: start with `tab5_net_server_start`, stop with `tab5_net_server_stop` in stop(), and
+  delete the lv_timer / stop the task that starts the server BEFORE stopping it. Status Board's
+  timer restarted the server while stop() waited for its worker: a leaked server held port 80
+  until reboot (`error in listen (112)`, Web Remote "Web server failed to start").
 - Never `esp_wifi_stop/deinit` in a demo (shared). 5 GHz-only networks never connect.
 - Defaults that contact public services are listed in `docs/what-leaves-the-device.md`.
 

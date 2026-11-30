@@ -88,11 +88,16 @@ void tab5_log_heap(const char *label)
 
 /* ---- menu and demo screens ---------------------------------------------------- */
 
+/* Menu heading. The tagline is the small grey line under the title; "" = no line. */
+#define TAB5_MENU_TITLE   "Tab5 Tour"
+#define TAB5_MENU_TAGLINE "See colinoflynn/llm-start-tab5 to get started"
+
 #define COLOR_BG      0x0f1419
 #define COLOR_TILE    0x1d2630
 #define COLOR_TILE_PR 0x2c3a48
 #define COLOR_ACCENT  0x3ea6ff
 #define COLOR_MUTED   0x9aa7b4
+#define COLOR_FAINT   0x6b7884
 
 typedef enum { REQ_LAUNCH, REQ_BACK } req_type_t;
 typedef struct {
@@ -142,17 +147,26 @@ static void build_menu(void)
     lv_obj_set_style_pad_all(s_menu, 0, 0);
     lv_obj_remove_flag(s_menu, LV_OBJ_FLAG_SCROLLABLE);
 
+    bool tagline = TAB5_MENU_TAGLINE[0] != 0;
     lv_obj_t *title = lv_label_create(s_menu);
-    lv_label_set_text(title, "Tab5 Tour");
+    lv_label_set_text(title, TAB5_MENU_TITLE);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_48, 0);
     lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    lv_obj_set_pos(title, 24, 28);
+    lv_obj_set_pos(title, 24, tagline ? 18 : 28);
+
+    if (tagline) {                         /* fits above the tiles: they start at y 140 either way */
+        lv_obj_t *tag = lv_label_create(s_menu);
+        lv_label_set_text(tag, TAB5_MENU_TAGLINE);
+        lv_obj_set_style_text_font(tag, &lv_font_montserrat_16, 0);
+        lv_obj_set_style_text_color(tag, lv_color_hex(COLOR_FAINT), 0);
+        lv_obj_set_pos(tag, 26, 76);
+    }
 
     lv_obj_t *sub = lv_label_create(s_menu);
     lv_label_set_text_fmt(sub, "%d demos. Tap one to open it, Back returns here.", s_ndemos);
     lv_obj_set_style_text_font(sub, &lv_font_montserrat_20, 0);
     lv_obj_set_style_text_color(sub, lv_color_hex(COLOR_MUTED), 0);
-    lv_obj_set_pos(sub, 26, 92);
+    lv_obj_set_pos(sub, 26, tagline ? 102 : 92);
 
     lv_obj_t *list = lv_obj_create(s_menu);
     lv_obj_set_size(list, TAB5_SCREEN_W, TAB5_SCREEN_H - 140);

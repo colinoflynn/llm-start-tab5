@@ -331,13 +331,16 @@ static void web_remote_start(lv_obj_t *screen)
 
 static void web_remote_stop(void)
 {
-    if (s.server) {
-        httpd_stop(s.server);                   /* waits for running requests to finish */
-        s.server = NULL;
-    }
+    /* the timer first: it starts the server (tick), so it must be gone before
+     * the server is stopped, or a late tick could start one nobody stops */
     tab5_lock(-1);
     lv_timer_delete(s.timer);
+    s.timer = NULL;
     tab5_unlock();
+    if (s.server) {
+        tab5_net_server_stop(s.server);         /* waits for running requests to finish */
+        s.server = NULL;
+    }
     if (s.imu_on) {
         tab5_imu_stop();
     }

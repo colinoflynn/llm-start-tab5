@@ -82,6 +82,7 @@ static struct {
     SemaphoreHandle_t done, mx;
     volatile bool stop;
     httpd_handle_t server;
+    int64_t server_retry_us;       /* next start attempt if the web server failed to start */
     esp_mqtt_client_handle_t mqtt;
     bool mqtt_connected, sd_mounted;
     /* protected by mx */
@@ -894,7 +895,11 @@ static void tick(lv_timer_t *timer)
                           ip[0] ? "send a new one: POST http://" : "Wi-Fi: ", ip[0] ? ip : tab5_wifi_state_name(tab5_wifi_state()),
                           ip[0] ? "/config" : "");
     xSemaphoreGive(s.mx);
-    if (ip[0] && !s.server) start_server();
+    /* start the web server once the network is up; after a failure retry every 5 s, not every tick */
+    if (ip[0] && !s.server && !s.stop && now >= s.server_retry_us) {
+        start_server();
+        if (!s.server) s.server_retry_us = now + 5000000;
+    }
     show_detail();
 }
 
@@ -993,20 +998,28 @@ static void status_board_start(lv_obj_t *screen)
 
 static void status_board_stop(void)
 {
+    /* 1. the timer first: it is what starts the web server (tick), and stop()
+     *    runs without the display lock, so a tick between httpd_stop() and
+     *    deleting the timer would start a NEW server that nobody stops. That
+     *    leaked server kept port 80 until reboot ("Web server failed to start"
+     *    in Web Remote) and still pointed at this demo's freed data. */
+    tab5_lock(-1);
+    s.stop = true;
+    lv_timer_delete(s.timer);
+    s.timer = NULL;
+    tab5_unlock();
+    /* 2. the web server: httpd_stop() waits until its task has ended */
     if (s.server) {
-        httpd_stop(s.server);
+        tab5_net_server_stop(s.server);
         s.server = NULL;
     }
-    s.stop = true;
+    /* 3. the worker */
     if (s.task) {
         xTaskNotifyGive(s.task);
         xSemaphoreTake(s.done, portMAX_DELAY);     /* at most one request timeout (~10 s) */
         vTaskDeleteWithCaps(s.task);
         s.task = NULL;
     }
-    tab5_lock(-1);
-    lv_timer_delete(s.timer);
-    tab5_unlock();
     if (s.sd_mounted) tab5_storage_sd_unmount();
     for (int i = 0; i < s.ntiles; i++) free(s.tile[i].headers);
     cJSON_Delete(s.cfg);

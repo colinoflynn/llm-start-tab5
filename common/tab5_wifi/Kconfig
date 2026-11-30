@@ -5,4 +5,24 @@ menu "Tab5 Wi-Fi"
         help
             Starts Wi-Fi in the background right after boot (only in firmware
             that includes a demo using tab5_wifi), so demos find it connected.
+
+    choice TAB5_WIFI_POWER_SAVE
+        prompt "Wi-Fi power save at start-up (the wifi ps command changes it)"
+        default TAB5_WIFI_POWER_SAVE_OFF
+        help
+            Power save lets the Wi-Fi radio sleep between the access point's
+            beacons. ESP-IDF's own default is "min modem". On the Tab5 bench it
+            made answers from the LAN arrive after ~4.3 s (median) instead of
+            ~41 ms, and lost 1 request in 20 plus most pings. So the default
+            here is OFF. Choose "min modem" for battery use if slow replies are
+            acceptable (the battery saving was not measured). A choice saved on
+            the Tab5 with `tools/tab5.py wifi ps on` overrides this.
+
+        config TAB5_WIFI_POWER_SAVE_OFF
+            bool "Off (fast replies, more power)"
+        config TAB5_WIFI_POWER_SAVE_MIN
+            bool "Min modem (ESP-IDF default: wakes every DTIM beacon)"
+        config TAB5_WIFI_POWER_SAVE_MAX
+            bool "Max modem (sleeps longest, slowest replies)"
+    endchoice
 endmenu

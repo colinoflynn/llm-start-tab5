@@ -7,6 +7,7 @@
     python tools/selftest.py --only camera,weather
     python tools/selftest.py --json report.json
     python tools/selftest.py --camera-cycle-only   # only the camera re-open check (~3 min)
+    python tools/selftest.py --network-only        # only the network check (~1.5 min)
 
 For each demo: open it, take a screenshot, drive it a little (remote commands,
 taps on its buttons, injected camera pictures / sounds / sensor values, see
@@ -25,16 +26,30 @@ every other one (and to itself), with the REAL sensor (no injected pictures).
 Each time the camera must deliver new frames (`cam status` frame counter) and
 the screen must show no error text (`texts`: "Camera did not start", ...).
 
+Then the network check (needs a saved Wi-Fi network; skipped without one):
+1. Round trips Tab5 -> this PC: the script starts a tiny web server on this PC
+   and the Tab5 fetches from it 20 times (`wifi rtt`). Slow or lost replies
+   fail the test: that is how Wi-Fi power save showed (median 4.3 s instead of
+   ~40 ms). If the PC's firewall blocks the Tab5 it is only a warning.
+2. Web server hand-over: Status Board is opened and closed 3 times (12 s each),
+   then Web Remote must start its web server on port 80 (it once could not:
+   "Web server failed to start"), and this PC fetches /api/state 20 times.
+
 LOOK at the screenshots afterwards: the script checks that things respond, not
 that they look right. Exit code: 0 all fine, 1 a crash / reset / hang / camera
 failure / error text on screen, 2 warnings.
 """
 import argparse
+import http.server
 import json
 import os
 import re
+import socket
+import statistics
 import sys
+import threading
 import time
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -316,6 +331,141 @@ def camera_cycle(r, names):
     return results
 
 
+# Network round trips: median and worst reply time (ms) and lost replies (of 20)
+# above which the check fails. Wi-Fi power save on the bench: median 4300 ms.
+RTT_MEDIAN_MS = 300
+RTT_MAX_MS = 2000
+RTT_LOST = 1
+
+
+def rtt_verdict(what, times, lost, res, unreachable_is_warning):
+    """times: ms of the good replies. Adds a failure / warning to res, returns a summary."""
+    n = len(times) + lost
+    if not times:
+        msg = "%s: no reply at all (%d tries)" % (what, n)
+        res.setdefault("warnings" if unreachable_is_warning else "failures", []).append(msg)
+        return msg
+    med = statistics.median(times)
+    summary = "%s: %d of %d ok, min %d / median %d / max %d ms" % (what, len(times), n, min(times), med, max(times))
+    if med > RTT_MEDIAN_MS or max(times) > RTT_MAX_MS or lost > RTT_LOST:
+        res.setdefault("failures", []).append(
+            summary + " (limits: median %d, max %d ms, %d lost). Slow or lost replies: is Wi-Fi power save on? "
+            "`tools/tab5.py wifi ps status`" % (RTT_MEDIAN_MS, RTT_MAX_MS, RTT_LOST))
+    return summary
+
+
+class _Quiet(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b"ok\n"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def local_ip_towards(ip):
+    """The address of this PC on the network that leads to `ip` (no packet is sent)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect((ip, 9))
+        return s.getsockname()[0]
+    finally:
+        s.close()
+
+
+def network_check(r, names, rtt_url=None, count=20):
+    """Round trips both ways + Status Board x3 -> Web Remote web server."""
+    res = {"demo": "network", "warnings": [], "lines": []}
+    r.cur = "network"
+    st = {}
+    for l in r.cmd("wifi status", 20):
+        k, _, v = l.partition(" ")
+        st[k] = v.strip()
+    ps = " ".join(r.cmd("wifi ps status", 20))
+    res["wifi"] = st
+    res["power_save"] = ps
+    print("\nNetwork check: Wi-Fi %s, IP %s, %s" % (st.get("state", "?"), st.get("ip", "-") or "-", ps[:80]))
+    if st.get("state") != "connected" or not st.get("ip"):
+        res["warnings"].append("Wi-Fi not connected (save a network: tools/tab5.py wifi set ...): network check skipped")
+        return res
+    tab_ip = st["ip"]
+
+    # 1. Tab5 -> PC: tiny web server here, the Tab5 fetches from it
+    srv = None
+    try:
+        if not rtt_url:
+            srv = http.server.ThreadingHTTPServer(("0.0.0.0", 0), _Quiet)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            rtt_url = "http://%s:%d/rtt" % (local_ip_towards(tab_ip), srv.server_address[1])
+        out = r.cmd("wifi rtt %s %d 500" % (rtt_url, count), timeout=count * 4 + 30)
+    finally:
+        if srv:
+            srv.shutdown()
+            srv.server_close()
+    summ = [l for l in out if l.startswith("rtt ok")]
+    m = re.match(r"rtt ok (\d+) lost (\d+)", summ[0]) if summ else None
+    if not m:
+        res["warnings"].append("wifi rtt: unexpected answer %s" % " | ".join(out)[:200])
+    else:
+        times = []
+        for l in out:
+            if l.startswith("rtt_ms"):
+                times += [int(t) for t in l.split()[1:] if not t.startswith("x")]
+        line = rtt_verdict("Tab5 -> PC (%s)" % rtt_url, times, int(m.group(2)), res, unreachable_is_warning=True)
+        if not times:
+            line += " - this PC's firewall may block it (allow Python on private networks), or use --rtt-url"
+            res["warnings"][-1] = line
+        res["lines"].append(line)
+
+    # 2. Status Board x3, then Web Remote must get port 80; PC -> Tab5 round trips
+    if "status_board" in names and "web_remote" in names:
+        for i in range(3):
+            r.cur = "status_board"
+            r.cmd("launch status_board")
+            r.wait(12)
+            r.cmd("back")
+            r.wait(1)
+        r.cur = "web_remote"
+        r.cmd("launch web_remote")
+        r.wait(4)
+        bad = [t for t in r.texts() if re.search(r"failed to start|[Ee]rror", t)]
+        if bad:
+            res.setdefault("failures", []).append("Web Remote after Status Board x3: " + " | ".join(bad)[:200])
+        url = "http://%s/api/state" % tab_ip
+        times, lost = [], 0
+        for i in range(count):
+            t0 = time.time()
+            try:
+                with urllib.request.urlopen(url, timeout=3) as f:
+                    f.read()
+                    ok = f.status == 200
+            except OSError:
+                ok = False
+            if ok:
+                times.append(int((time.time() - t0) * 1000))
+            else:
+                lost += 1
+            r.wait(0.5)
+        res["lines"].append(rtt_verdict("PC -> Tab5 (%s, Web Remote after Status Board x3)" % url, times, lost,
+                                        res, unreachable_is_warning=False))
+        r.cmd("back")
+        r.wait(1)
+    else:
+        res["warnings"].append("status_board / web_remote not in the firmware: web server hand-over not checked")
+    for l in res["lines"]:
+        print("  " + l)
+    mark = "FAIL" if res.get("failures") else "ok  " if not res["warnings"] else "WARN"
+    print("%s network" % mark)
+    for w in res.get("failures", []) + res["warnings"]:
+        print("       - " + w)
+    return res
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-p", "--port")
@@ -326,6 +476,10 @@ def main():
     ap.add_argument("--json", help="also write the report as JSON to this file")
     ap.add_argument("--no-camera-cycle", action="store_true", help="skip the camera re-open check")
     ap.add_argument("--camera-cycle-only", action="store_true", help="only the camera re-open check")
+    ap.add_argument("--no-network", action="store_true", help="skip the network check")
+    ap.add_argument("--network-only", action="store_true", help="only the network check")
+    ap.add_argument("--rtt-url", help="plain-HTTP URL the Tab5 fetches for the round-trip test "
+                                      "(default: a tiny server this script starts on this PC)")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     r = Run(a.port, a.out)
@@ -343,7 +497,7 @@ def main():
     report = {"start": start, "passes": []}
     hung = False
     last_up = int(start.get("uptime_ms", "0"))
-    for p in range(0 if a.camera_cycle_only else a.passes):
+    for p in range(0 if (a.camera_cycle_only or a.network_only) else a.passes):
         results = {}
         for n in names:
             res = results[n] = {}
@@ -367,7 +521,13 @@ def main():
             for w in res.get("failures", []) + res.get("warnings", []):
                 print("       - " + w)
         report["passes"].append(results)
-    if not a.no_camera_cycle:
+    if not a.no_network and not a.camera_cycle_only:
+        try:
+            report["network"] = network_check(r, names, a.rtt_url)
+        except TimeoutError as e:
+            report["network"] = {"failures": ["NO ANSWER (hang?): %s" % e]}
+            hung = True
+    if not a.no_camera_cycle and not a.network_only:
         report["camera_cycle"] = camera_cycle(r, names)
     end = r.info()
     report["end"] = end
@@ -393,10 +553,13 @@ def main():
         with open(a.json, "w") as f:
             json.dump(report, f, indent=1)
     warn = any(res.get("warnings") for ps in report["passes"] for res in ps.values())
+    warn = warn or bool(report.get("network", {}).get("warnings"))
     failed = [res for ps in report["passes"] for res in ps.values() if res.get("failures")]
     failed += [res for res in report.get("camera_cycle", []) if res.get("failures")]
+    if report.get("network", {}).get("failures"):
+        failed.append(report["network"])
     if failed:
-        print("\nFAILED: %d demo opening(s) showed an error or got no camera frames (see FAIL above)" % len(failed))
+        print("\nFAILED: %d demo opening(s) showed an error, got no camera frames or failed the network check (see FAIL above)" % len(failed))
     sys.exit(1 if (hung or r.events or failed) else 2 if warn else 0)
 
 

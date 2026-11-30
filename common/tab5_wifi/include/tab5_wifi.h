@@ -64,6 +64,23 @@ bool tab5_wifi_has_credentials(void);
 /* Forget the credentials saved on the Tab5 (wifi_secrets.h still applies). */
 esp_err_t tab5_wifi_forget(void);
 
+/* Wi-Fi power save (the radio naps between the access point's beacons).
+ * Default here: OFF (Kconfig TAB5_WIFI_POWER_SAVE_*), because with ESP-IDF's
+ * own default (MIN_MODEM) replies from the LAN arrived seconds late or not at
+ * all on the bench (median 4.3 s instead of 41 ms). Turn it on for battery use
+ * (costs latency; its battery saving was not measured). Applied every time
+ * Wi-Fi starts and connects. save=true remembers the choice on the Tab5
+ * (NVS) until tab5_wifi_power_save_reset(). Remote: `wifi ps on|off|max|default|status`. */
+typedef enum {
+    TAB5_WIFI_PS_OFF = 0,          /* WIFI_PS_NONE: fastest replies, most power */
+    TAB5_WIFI_PS_ON,               /* WIFI_PS_MIN_MODEM: ESP-IDF's default */
+    TAB5_WIFI_PS_MAX,              /* WIFI_PS_MAX_MODEM: sleeps longest, slowest */
+} tab5_wifi_ps_t;
+esp_err_t tab5_wifi_set_power_save(tab5_wifi_ps_t mode, bool save);
+tab5_wifi_ps_t tab5_wifi_power_save(void);          /* the mode we ask for */
+esp_err_t tab5_wifi_power_save_reset(void);         /* forget the saved choice: Kconfig default */
+const char *tab5_wifi_ps_name(tab5_wifi_ps_t mode); /* "off", "on", "max" */
+
 /* Current network name, IP address ("" when not connected), signal in dBm (0 if none). */
 void tab5_wifi_ssid(char *buf, size_t len);
 void tab5_wifi_ip(char *buf, size_t len);

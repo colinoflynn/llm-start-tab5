@@ -15,6 +15,8 @@ Contents: [No serial port](#no-serial-port-no-tab5-found) ·
 [Download mode](#stuck-in-download-mode) · [Wrong chip revision](#wrong-chip-revision-unsupported-chip-revision-boot-loop) ·
 [Flash fails](#flashing-fails-part-way) · [Build fails after a pull](#the-build-fails-after-git-pull-or-after-changing-settings) ·
 [Setup fails](#setup-script-problems) · [Wi-Fi](#wi-fi-does-not-connect-or-takes-12-s) ·
+[Slow or lost network replies](#slow-or-lost-network-replies-seconds-instead-of-milliseconds) ·
+[Web server failed to start](#web-server-failed-to-start-port-80-in-use) ·
 [Tools time out / display busy](#tools-say-no-answer-display-busy-or-crc-mismatch) ·
 [Disk space](#out-of-disk-space)
 
@@ -172,7 +174,8 @@ fails, delete the project's `managed_components/` and `dependencies.lock` too.
 | `... exists but is not an ESP-IDF 5.5 tree` | An interrupted download: delete that folder, run setup again. |
 | Windows: `running scripts is disabled on this system` | Use the full command with `-ExecutionPolicy Bypass` as shown. |
 | Windows: path errors, "contains spaces" | Use `-IdfDir C:\esp\esp-idf-v5.5.6`. |
-| `setup/env.sh: ESP-IDF is not set up yet` | Run setup first; it writes `setup/local.env`. |
+| `setup/env.sh: using the ESP-IDF v5.5.6 found at ...` | Not a problem: ESP-IDF was already installed and `setup/local.env` is missing, so env.sh found it by itself. `setup/setup.sh --no-build` records it and the note goes away. |
+| `setup/env.sh: no ESP-IDF 5.5 found` | Run setup first (`setup/setup.sh`; Windows `setup\setup.ps1`); it installs ESP-IDF and writes `setup/local.env`. An ESP-IDF elsewhere: `IDF_PATH=/path/to/esp-idf . setup/env.sh`, or `setup/setup.sh --idf-dir /path/to/esp-idf` once. |
 | `idf.py: command not found` | The shell is not activated: `. setup/env.sh` (Windows `. .\setup\env.ps1`). |
 
 ## Wi-Fi does not connect or takes 12 s
@@ -191,6 +194,44 @@ fails, delete the project's `managed_components/` and `dependencies.lock` too.
   (username + password) do not work. A phone hotspot does.
 - **Test it:** `python tools/tab5.py wifi test` checks time sync and an HTTPS request.
 - Log noise like `major version mismatch` about the Wi-Fi chip firmware is harmless.
+
+## Slow or lost network replies (seconds instead of milliseconds)
+
+Symptom: the Tab5 is connected, but answers to or from computers on your network take
+seconds (often almost exactly the same, e.g. 4.3 s), some never arrive, `ping` to the
+Tab5 loses most packets, a web page from Web Remote loads slowly.
+
+Cause: Wi-Fi **power save**. With it on, the Wi-Fi chip sleeps between the router's
+beacons and the router holds packets for the Tab5 until it wakes up. ESP-IDF turns it
+on by default; on our bench it gave a 4.3 s median round trip with losses, against
+41 ms with it off. A restart does not help.
+
+Fix: this repo turns power save **off** (Kconfig `TAB5_WIFI_POWER_SAVE_*` in
+`common/tab5_wifi`, applied every time Wi-Fi starts or reconnects). Check it:
+
+```
+python tools/tab5.py wifi ps status       # power_save off, c6_reports off
+python tools/tab5.py wifi rtt http://PC-ADDRESS:8000/ 20   # 20 fetches from a PC, times in ms
+python tools/selftest.py --network-only   # the same automatically, both directions
+```
+
+For a battery-powered project where slow replies are fine: `python tools/tab5.py wifi ps on`
+(remembered on the Tab5; `wifi ps default` forgets it). Power save off costs battery:
+how much was not measured (the bench Tab5 has no battery); expect the Wi-Fi part to
+draw noticeably more while idle.
+
+## Web server failed to start (port 80 in use)
+
+Symptom: Web Remote shows "Web server failed to start (see log)"; the log has
+`web server on port 80: ESP_FAIL` with `error in listen (112)` from `httpd`.
+
+Cause: another web server still holds port 80. In earlier firmware, Status Board could start a
+second web server while it was closing (its screen timer was still running) and never
+stop it; after opening and closing it a few times, port 80 stayed taken until restart.
+Fixed: demos delete their timer before stopping the server, and
+`tab5_net_server_stop()` stops it. In your own demo: start the server from one place,
+make sure that place cannot run again after `stop()` begins, then `tab5_net_server_stop()`.
+A restart frees the port. `python tools/selftest.py --network-only` checks it.
 
 ## Tools say "no answer", "display busy" or "CRC mismatch"
 

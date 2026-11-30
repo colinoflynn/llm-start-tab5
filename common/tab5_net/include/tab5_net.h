@@ -84,8 +84,15 @@ double tab5_json_number(const cJSON *root, const char *path, double fallback);
  * Port 80 is the default for browsers; room for
  * max_handlers URL handlers. Its task stack is in PSRAM unless internal_stack
  * (needed if your handlers write to flash, e.g. save to NVS). NULL on failure.
- * Register handlers with httpd_register_uri_handler(), stop with httpd_stop(). */
+ * Register handlers with httpd_register_uri_handler(), stop with tab5_net_server_stop().
+ * Start it from ONE place and make sure that place cannot run again after stop():
+ * a demo that starts the server from an lv_timer must delete the timer (with the
+ * display lock) BEFORE stopping the server, or a late tick starts a second server
+ * that keeps the port busy until reboot. */
 httpd_handle_t tab5_net_server_start(int port, int max_handlers, bool internal_stack);
+/* Stop a server from tab5_net_server_start (= httpd_stop: waits for running
+ * requests and the server task to end, frees the port). NULL is ignored. */
+esp_err_t tab5_net_server_stop(httpd_handle_t server);
 
 /* Read the whole request body (up to max bytes) into a zero-terminated malloc'd
  * buffer (free() it). NULL if too big or the connection broke (an error reply

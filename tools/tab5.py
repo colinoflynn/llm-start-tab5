@@ -9,6 +9,8 @@
     python tools/tab5.py texts       # text labels on screen now (spot error messages)
     python tools/tab5.py wifi status
     python tools/tab5.py wifi set "My network" "my password"   # saved on the Tab5
+    python tools/tab5.py wifi ps status          # Wi-Fi power save: on | off | max | default
+    python tools/tab5.py wifi rtt http://192.168.1.10:8000/ 20   # 20 HTTP fetches, times in ms
 
 Uptime in "info" tells you whether the app restarted.
 """
@@ -24,13 +26,14 @@ def quote(word):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-p", "--port", help="serial port (default: $TAB5_PORT or auto-detect)")
-    ap.add_argument("--timeout", type=float, default=30, help="seconds to wait for the answer")
+    ap.add_argument("--timeout", type=float, help="seconds to wait for the answer (default 30, wifi rtt 150)")
     ap.add_argument("--log", action="store_true", help="also print device log lines seen meanwhile")
     ap.add_argument("command", nargs="+")
     a = ap.parse_args()
     log = (lambda l: print("log:", l, file=sys.stderr)) if a.log else None
     with tab5link.Link(a.port, log=log) as link:
-        lines, _ = link.command(" ".join(quote(w) for w in a.command), timeout=a.timeout)
+        timeout = a.timeout or (150 if a.command[:2] == ["wifi", "rtt"] else 30)
+        lines, _ = link.command(" ".join(quote(w) for w in a.command), timeout=timeout)
     for l in lines:
         print(l)
     if any(l.startswith("error") for l in lines):

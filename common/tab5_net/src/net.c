@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <ctype.h>
 #include <math.h>
+#include "freertos/FreeRTOS.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_mac.h"
@@ -254,6 +255,12 @@ double tab5_json_number(const cJSON *root, const char *path, double fallback)
 
 /* ---- web server -------------------------------------------------------------------- */
 
+/* Running servers, so a "port in use" failure can say why (a server that was
+ * started and never stopped, e.g. by a demo whose stop() missed it). */
+#define MAX_SERVERS 4
+static struct { httpd_handle_t h; int port; } s_servers[MAX_SERVERS];
+static portMUX_TYPE s_servers_mux = portMUX_INITIALIZER_UNLOCKED;
+
 httpd_handle_t tab5_net_server_start(int port, int max_handlers, bool internal_stack)
 {
     if (tab5_wifi_state() != TAB5_WIFI_CONNECTED) {
@@ -274,11 +281,47 @@ httpd_handle_t tab5_net_server_start(int port, int max_handlers, bool internal_s
     httpd_handle_t h = NULL;
     esp_err_t err = httpd_start(&h, &cfg);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "web server on port %d: %s", port, esp_err_to_name(err));
+        int still = 0;
+        taskENTER_CRITICAL(&s_servers_mux);
+        for (int i = 0; i < MAX_SERVERS; i++) {
+            still += s_servers[i].h && s_servers[i].port == port;
+        }
+        taskEXIT_CRITICAL(&s_servers_mux);
+        ESP_LOGE(TAG, "web server on port %d: %s%s", port, esp_err_to_name(err),
+                 still ? " (a server started earlier on this port was never stopped: "
+                         "call tab5_net_server_stop() in the demo's stop())" : "");
         return NULL;
     }
+    taskENTER_CRITICAL(&s_servers_mux);
+    for (int i = 0; i < MAX_SERVERS; i++) {
+        if (!s_servers[i].h) {
+            s_servers[i].h = h;
+            s_servers[i].port = port;
+            break;
+        }
+    }
+    taskEXIT_CRITICAL(&s_servers_mux);
     ESP_LOGI(TAG, "web server started on port %d", port);
     return h;
+}
+
+esp_err_t tab5_net_server_stop(httpd_handle_t h)
+{
+    if (!h) {
+        return ESP_OK;
+    }
+    int port = 0;
+    taskENTER_CRITICAL(&s_servers_mux);
+    for (int i = 0; i < MAX_SERVERS; i++) {
+        if (s_servers[i].h == h) {
+            port = s_servers[i].port;
+            s_servers[i].h = NULL;
+        }
+    }
+    taskEXIT_CRITICAL(&s_servers_mux);
+    esp_err_t err = httpd_stop(h);          /* closes the sockets and waits for the server task to end */
+    ESP_LOGI(TAG, "web server on port %d stopped: %s", port, esp_err_to_name(err));
+    return err;
 }
 
 char *tab5_net_read_body(httpd_req_t *req, size_t max)

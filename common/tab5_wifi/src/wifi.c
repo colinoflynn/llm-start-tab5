@@ -62,6 +62,14 @@ static bool s_scanning;
 static bool s_sntp_started;
 static void sntp_start(void);
 
+/* power save (see tab5_wifi_set_power_save) */
+static tab5_wifi_ps_t s_ps;              /* what we ask the C6 for */
+static bool s_ps_saved;                  /* s_ps came from NVS, not Kconfig */
+static esp_err_t s_ps_err = ESP_ERR_INVALID_STATE;   /* last esp_wifi_set_ps() result */
+static int s_ps_applied;                 /* how many times it was sent to the C6 */
+static void ps_apply(const char *when);
+static void ps_load(void);
+
 bool tab5_wifi_started(void)
 {
     return s_started;
@@ -175,7 +183,8 @@ esp_err_t tab5_wifi_forget(void)
 {
     nvs_handle_t h;
     ESP_RETURN_ON_ERROR(nvs_open("tab5_wifi", NVS_READWRITE, &h), TAG, "nvs");
-    nvs_erase_all(h);
+    nvs_erase_key(h, "ssid");              /* only the network: a saved power-save choice stays */
+    nvs_erase_key(h, "pass");
     nvs_commit(h);
     nvs_close(h);
     return ESP_OK;
@@ -194,6 +203,8 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         xEventGroupSetBits(s_events, BIT_STA_START);
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
+        ps_apply("connected");         /* again on every (re)connect: it must not depend on the C6 keeping it */
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         wifi_event_sta_disconnected_t *d = data;
         xEventGroupClearBits(s_events, BIT_CONNECTED);
@@ -308,10 +319,12 @@ static esp_err_t wifi_start(void)
     esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL);
     esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    ps_load();
     ESP_GOTO_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), out, TAG, "set_mode");
     ESP_GOTO_ON_ERROR(esp_wifi_start(), out, TAG, "esp_wifi_start");
     /* connecting before the station has started makes the first attempts fail */
     xEventGroupWaitBits(s_events, BIT_STA_START, pdFALSE, pdFALSE, pdMS_TO_TICKS(3000));
+    ps_apply("start");
     const esp_timer_create_args_t ta = { .callback = retry_cb, .name = "wifi_retry" };
     esp_timer_create(&ta, &s_retry_timer);
     s_started = true;
@@ -556,6 +569,174 @@ int tab5_http_get(const char *url, char *buf, size_t len)
     return status;
 }
 
+/* ---- power save ---------------------------------------------------------------------
+ * ESP-IDF's default station power save (MIN_MODEM) lets the C6 radio doze between
+ * beacons; the access point holds packets for us until the next DTIM beacon. On the
+ * bench that made LAN replies take ~4.3 s (median) with losses; with power save off,
+ * 41 ms. So we ask for the Kconfig choice (default off) every time Wi-Fi starts and
+ * every time it (re)connects. esp_wifi_set_ps() goes through esp_wifi_remote /
+ * ESP-Hosted to the C6; its return code is logged the first time and on any failure. */
+
+static wifi_ps_type_t ps_to_idf(tab5_wifi_ps_t m)
+{
+    return m == TAB5_WIFI_PS_ON ? WIFI_PS_MIN_MODEM : m == TAB5_WIFI_PS_MAX ? WIFI_PS_MAX_MODEM : WIFI_PS_NONE;
+}
+
+static const char *idf_ps_name(wifi_ps_type_t t)
+{
+    return t == WIFI_PS_NONE ? "off" : t == WIFI_PS_MIN_MODEM ? "on" : t == WIFI_PS_MAX_MODEM ? "max" : "?";
+}
+
+const char *tab5_wifi_ps_name(tab5_wifi_ps_t m)
+{
+    return idf_ps_name(ps_to_idf(m));
+}
+
+static tab5_wifi_ps_t ps_default(void)
+{
+#if CONFIG_TAB5_WIFI_POWER_SAVE_MIN
+    return TAB5_WIFI_PS_ON;
+#elif CONFIG_TAB5_WIFI_POWER_SAVE_MAX
+    return TAB5_WIFI_PS_MAX;
+#else
+    return TAB5_WIFI_PS_OFF;
+#endif
+}
+
+static bool s_ps_chosen;                 /* set by tab5_wifi_set_power_save() before start */
+
+static void ps_load(void)
+{
+    if (s_ps_chosen) {
+        return;
+    }
+    s_ps = ps_default();
+    s_ps_saved = false;
+    nvs_handle_t h;
+    uint8_t v;
+    if (nvs_open("tab5_wifi", NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_u8(h, "ps", &v) == ESP_OK && v <= TAB5_WIFI_PS_MAX) {
+            s_ps = (tab5_wifi_ps_t)v;
+            s_ps_saved = true;
+        }
+        nvs_close(h);
+    }
+}
+
+static void ps_apply(const char *when)
+{
+    if (!s_started && strcmp(when, "start") != 0) {
+        return;
+    }
+    wifi_ps_type_t want = ps_to_idf(s_ps);
+    esp_err_t err = esp_wifi_set_ps(want);
+    wifi_ps_type_t now = (wifi_ps_type_t)-1;
+    esp_err_t gerr = esp_wifi_get_ps(&now);
+    bool first = s_ps_applied == 0;
+    s_ps_err = err;
+    s_ps_applied++;
+    if (err != ESP_OK || (gerr == ESP_OK && now != want)) {
+        ESP_LOGW(TAG, "power save %s (%s): esp_wifi_set_ps -> %s, the C6 reports %s (%s)",
+                 idf_ps_name(want), when, esp_err_to_name(err), gerr == ESP_OK ? idf_ps_name(now) : "?",
+                 esp_err_to_name(gerr));
+    } else if (first) {
+        ESP_LOGI(TAG, "power save %s (%s, %s): esp_wifi_set_ps -> %s, the C6 reports %s",
+                 idf_ps_name(want), s_ps_saved ? "saved on the Tab5" : "build default", when,
+                 esp_err_to_name(err), gerr == ESP_OK ? idf_ps_name(now) : esp_err_to_name(gerr));
+    } else {
+        ESP_LOGD(TAG, "power save %s re-applied (%s)", idf_ps_name(want), when);
+    }
+}
+
+esp_err_t tab5_wifi_set_power_save(tab5_wifi_ps_t mode, bool save)
+{
+    if (mode > TAB5_WIFI_PS_MAX) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    s_ps = mode;
+    s_ps_chosen = true;
+    if (save) {
+        nvs_handle_t h;
+        if (nvs_open("tab5_wifi", NVS_READWRITE, &h) == ESP_OK) {
+            nvs_set_u8(h, "ps", (uint8_t)mode);
+            nvs_commit(h);
+            nvs_close(h);
+            s_ps_saved = true;
+        }
+    }
+    if (!s_started) {
+        return ESP_OK;                     /* applied when Wi-Fi starts */
+    }
+    s_ps_applied = 0;                      /* log the result of this change */
+    ps_apply("changed");
+    return s_ps_err;
+}
+
+tab5_wifi_ps_t tab5_wifi_power_save(void)
+{
+    return s_ps;
+}
+
+esp_err_t tab5_wifi_power_save_reset(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("tab5_wifi", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_erase_key(h, "ps");
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    s_ps_saved = false;
+    return tab5_wifi_set_power_save(ps_default(), false);
+}
+
+/* N plain-HTTP GETs to url, one at a time, `gap_ms` apart; replies with the times.
+ * For checking that LAN replies are quick (tools/selftest.py runs it against a
+ * tiny server on the PC). Runs in the remote-command task: plain HTTP only. */
+static void cmd_rtt(const char *url, int n, int gap_ms)
+{
+    if (n < 1) n = 1;
+    if (n > 50) n = 50;
+    if (s_state != TAB5_WIFI_CONNECTED) {
+        tab5_remote_reply("error not connected");
+        return;
+    }
+    int ms[50], ok = 0, lost = 0;
+    char line[200];
+    int ll = snprintf(line, sizeof(line), "rtt_ms");
+    for (int i = 0; i < n; i++) {
+        esp_http_client_config_t cfg = { .url = url, .timeout_ms = 3000, .buffer_size = 1024 };
+        esp_http_client_handle_t c = esp_http_client_init(&cfg);
+        int64_t t0 = esp_timer_get_time();
+        bool good = false;
+        if (c && esp_http_client_open(c, 0) == ESP_OK) {
+            esp_http_client_fetch_headers(c);
+            char tmp[64];
+            while (esp_http_client_read(c, tmp, sizeof(tmp)) > 0) {
+            }
+            good = esp_http_client_get_status_code(c) == 200;
+        }
+        int t = (int)((esp_timer_get_time() - t0) / 1000);
+        if (c) esp_http_client_cleanup(c);
+        if (good) ms[ok++] = t;
+        else lost++;
+        ll += snprintf(line + ll, sizeof(line) - ll, " %s%d", good ? "" : "x", t);
+        if (ll > 150 || i == n - 1) {
+            tab5_remote_reply("%s", line);
+            ll = snprintf(line, sizeof(line), "rtt_ms");
+        }
+        if (i < n - 1) vTaskDelay(pdMS_TO_TICKS(gap_ms));
+    }
+    for (int i = 1; i < ok; i++) {             /* sort for the median */
+        for (int j = i; j > 0 && ms[j] < ms[j - 1]; j--) {
+            int t = ms[j]; ms[j] = ms[j - 1]; ms[j - 1] = t;
+        }
+    }
+    wifi_ps_type_t ps = (wifi_ps_type_t)-1;
+    esp_wifi_get_ps(&ps);
+    tab5_remote_reply("rtt ok %d lost %d min %d median %d max %d ms power_save %s", ok, lost,
+                      ok ? ms[0] : -1, ok ? ms[ok / 2] : -1, ok ? ms[ok - 1] : -1, idf_ps_name(ps));
+}
+
 /* ---- remote commands (tools/tab5.py wifi ...) -------------------------------------- */
 
 static void cmd_wifi(const char *args_in)
@@ -585,6 +766,39 @@ static void cmd_wifi(const char *args_in)
             tab5_remote_reply("error scan failed (busy connecting?)");
         }
         free(aps);
+    } else if (strcmp(sub, "ps") == 0) {
+        const char *m = argc >= 2 ? argv[1] : "status";
+        esp_err_t err = ESP_OK;
+        if (!strcmp(m, "off")) err = tab5_wifi_set_power_save(TAB5_WIFI_PS_OFF, true);
+        else if (!strcmp(m, "on")) err = tab5_wifi_set_power_save(TAB5_WIFI_PS_ON, true);
+        else if (!strcmp(m, "max")) err = tab5_wifi_set_power_save(TAB5_WIFI_PS_MAX, true);
+        else if (!strcmp(m, "default")) err = tab5_wifi_power_save_reset();
+        else if (strcmp(m, "status") != 0) {
+            tab5_remote_reply("error usage: wifi ps on|off|max|default|status");
+            return;
+        }
+        wifi_ps_type_t now = (wifi_ps_type_t)-1;
+        esp_err_t gerr = s_started ? esp_wifi_get_ps(&now) : ESP_ERR_INVALID_STATE;
+        tab5_remote_reply("power_save %s (%s)", tab5_wifi_ps_name(s_ps),
+                          s_ps_saved ? "saved on the Tab5" : "build default");
+        tab5_remote_reply("c6_reports %s", gerr == ESP_OK ? idf_ps_name(now) : esp_err_to_name(gerr));
+        tab5_remote_reply("last_set %s, sent %d time(s) since the last change", esp_err_to_name(s_ps_err), s_ps_applied);
+        if (err != ESP_OK) {
+            tab5_remote_reply("error esp_wifi_set_ps: %s", esp_err_to_name(err));
+        }
+    } else if (strcmp(sub, "reconnect") == 0) {
+        if (s_state != TAB5_WIFI_CONNECTED) {
+            tab5_remote_reply("error not connected");
+            return;
+        }
+        esp_wifi_disconnect();             /* s_want stays true: the usual retry joins again in ~1 s */
+        for (int i = 0; i < 300 && s_state == TAB5_WIFI_CONNECTED; i++) {
+            vTaskDelay(pdMS_TO_TICKS(10));   /* wait until the disconnect is seen */
+        }
+        esp_err_t err = tab5_wifi_connect(20000);
+        tab5_remote_reply("reconnect: %s", esp_err_to_name(err));
+    } else if (strcmp(sub, "rtt") == 0 && argc >= 2) {
+        cmd_rtt(argv[1], argc >= 3 ? atoi(argv[2]) : 20, argc >= 4 ? atoi(argv[3]) : 500);
     } else if (strcmp(sub, "test") == 0) {
         if (tab5_wifi_connect(20000) != ESP_OK) {
             tab5_remote_reply("error not connected");
@@ -610,6 +824,7 @@ static void cmd_wifi(const char *args_in)
         tab5_remote_reply("rssi %d", tab5_wifi_rssi());
         tab5_remote_reply("saved_credentials %s", tab5_wifi_has_credentials() ? "yes" : "no");
         tab5_remote_reply("time_valid %s", tab5_time_valid() ? "yes" : "no");
+        tab5_remote_reply("power_save %s", tab5_wifi_ps_name(s_ps));
     }
 }
 
@@ -631,6 +846,6 @@ __attribute__((constructor)) static void tab5_wifi_register(void)
 {
     s_mutex = xSemaphoreCreateMutex();
     s_connect_lock = xSemaphoreCreateMutex();
-    tab5_remote_add_command("wifi", "status | scan | set SSID [PASS] | connect | forget | test", cmd_wifi);
+    tab5_remote_add_command("wifi", "status | scan | set SSID [PASS] | connect | forget | test | reconnect | ps on|off|max|default|status | rtt URL [N] [GAP_MS]", cmd_wifi);
     tab5_app_on_start(autoconnect);
 }
