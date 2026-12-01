@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "src/app.c" "src/board.c" "src/remote.c" "src/rtc.c"
+    SRCS "src/app.c" "src/board.c" "src/remote.c" "src/rtc.c" "src/battery.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "src"
     LDFRAGMENTS "linker.lf"

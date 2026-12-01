@@ -31,4 +31,33 @@ menu "Tab5 starter"
             Answers tools/screenshot.py, tools/touch.py and tools/tab5.py over the
             USB serial port. Costs ~10 KB RAM and one idle task.
 
+    config TAB5_BATTERY_MONITOR
+        bool "Battery indicator and low-battery warnings"
+        default y
+        help
+            Reads the battery (INA226 power monitor) once a second, shows a battery
+            indicator in the tour menu and warnings over any demo when the pack runs
+            low. Costs a 3 KB task stack and one lv_timer. Without it the battery API
+            (tab5_battery.h) still answers tab5_battery_sample().
+
+    config TAB5_BATTERY_LOW_MV
+        int "Battery low warning below (millivolts, 2-cell pack)"
+        default 6800
+        range 6000 8400
+        help
+            One short "battery low" message when the pack voltage stays below this
+            for a few seconds (not while charging). 6800 mV is roughly 15 % left.
+            An ESTIMATE: the voltage sags while the tablet draws current; the pack
+            switches itself off around 6.0 V.
+
+    config TAB5_BATTERY_CRITICAL_MV
+        int "Battery critical banner below (millivolts, 2-cell pack)"
+        default 6400
+        range 6000 8400
+        help
+            A red banner at the bottom of the screen ("will switch off soon, plug in
+            USB-C") while the pack stays below this (not while charging). An ESTIMATE;
+            the pack's own protection switches the tablet off around 6.0 V. There is
+            no automatic shutdown in the firmware.
+
 endmenu

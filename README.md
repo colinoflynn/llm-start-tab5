@@ -178,9 +178,14 @@ Good first prompts, from easy to ambitious:
 - **The pins are 3.3 V.** Never connect 5 V, the red Grove wire or the HVIN pin to a
   signal pin (G0, G1, G49, G50, G53, G54): more than ~3.6 V destroys the chip.
   [Pins & Grove](demos/grove_io/README.md) explains the pins and wiring.
-- **Battery.** The Tab5 takes a separate NP-F550-size battery. Charging under this
-  firmware has not been tested yet (no battery at our bench); use M5Stack's charger
-  guidance and do not leave a charging battery unattended.
+- **Battery.** The Tab5 takes a separate NP-F550-size battery (2 cells, 7.4 V). With one
+  fitted, the menu shows a battery symbol and a rough charge % at the top right (a lightning
+  mark while charging), and every demo shows a short "Battery low" message at about 15 %
+  (6.8 V) and a red "Battery critical, plug in USB-C" bar at about 6.4 V; below about 6 V the
+  pack switches itself off. The % and the thresholds are estimates from the voltage
+  (`CONFIG_TAB5_BATTERY_*` to change them). The firmware switches charging on at start-up, as
+  M5Stack's does, but charging has not been tested with a real battery yet; use M5Stack's
+  charger guidance and do not leave a charging battery unattended.
 - **What leaves the device.** Several demos talk to internet services (weather, MQTT test
   broker, webhooks, the Claude API when you give it a key). The camera and microphones
   never send anything unless a demo you start does so. Full list:

@@ -8,6 +8,7 @@
     python tools/selftest.py --json report.json
     python tools/selftest.py --camera-cycle-only   # only the camera re-open check (~3 min)
     python tools/selftest.py --network-only        # only the network check (~1.5 min)
+    python tools/selftest.py --battery-only        # only the battery check (~40 s)
 
 For each demo: open it, take a screenshot, drive it a little (remote commands,
 taps on its buttons, injected camera pictures / sounds / sensor values, see
@@ -34,6 +35,11 @@ Then the network check (needs a saved Wi-Fi network; skipped without one):
 2. Web server hand-over: Status Board is opened and closed 3 times (12 s each),
    then Web Remote must start its web server on port 80 (it once could not:
    "Web server failed to start"), and this PC fetches /api/state 20 times.
+
+Then the battery check (~40 s, at the menu, with injected values so it works
+without a battery): no battery -> no indicator; 7.9 V -500 mA -> indicator,
+state ok; 6.7 V -> "Battery low" message on screen; 6.3 V -> "Battery critical"
+banner; 7.5 V +800 mA -> charging, no warning; then back to the real chip.
 
 LOOK at the screenshots afterwards: the script checks that things respond, not
 that they look right. Exit code: 0 all fine, 1 a crash / reset / hang / camera
@@ -466,6 +472,71 @@ def network_check(r, names, rtt_url=None, count=20):
     return res
 
 
+def battery_check(r):
+    """Battery indicator and warnings, driven by injected values (at the menu)."""
+    res = {"failures": [], "warnings": []}
+    r.cur = "battery"
+
+    def status():
+        d = {}
+        for l in r.cmd("battery status", 20):
+            w = l.split()
+            for i in range(0, len(w) - 1):
+                if w[i] in ("present", "volts", "ma", "charging", "percent", "state", "indicator", "warning"):
+                    d.setdefault(w[i], w[i + 1])
+        return d
+
+    def expect(what, d, **want):
+        bad = ["%s %s (want %s)" % (k, d.get(k), v) for k, v in want.items() if d.get(k) != v]
+        if bad:
+            res["failures"].append("%s: %s" % (what, ", ".join(bad)))
+
+    def screen_has(what, text, present=True):
+        t = " | ".join(r.texts())
+        if (text in t) != present:
+            res["failures"].append("%s: %r %s on screen" % (what, text, "not" if present else "still"))
+
+    try:
+        if r.info().get("demo") not in (None, "-"):
+            r.cmd("back")
+            r.wait(1)
+        r.cmd("battery real")
+        r.wait(2)
+        d = status()
+        if d.get("present") == "yes":
+            res["warnings"].append("a real battery is fitted: 'no battery -> no indicator' not checked")
+        else:
+            expect("no battery", d, indicator="hidden", warning="none", state="none")
+        r.cmd("battery inject 7.9 -500")
+        r.wait(2)
+        expect("7.9 V -500 mA", status(), present="yes", state="ok", indicator="shown", warning="none",
+               charging="no")
+        r.cmd("battery inject 6.7 -700")
+        r.wait(7)                                  # the state needs ~5 s of the new level
+        expect("6.7 V", status(), state="low", warning="low_message")
+        screen_has("6.7 V", "Battery low")
+        res["shots"] = [r.shot("battery-low")]
+        r.cmd("battery inject 6.3 -700")
+        r.wait(7)
+        expect("6.3 V", status(), state="critical", warning="critical_banner")
+        screen_has("6.3 V", "Battery critical")
+        res["shots"].append(r.shot("battery-critical"))
+        r.cmd("battery inject 7.5 800")
+        r.wait(2)
+        expect("7.5 V +800 mA", status(), charging="yes", state="ok", warning="none")
+        screen_has("charging", "Battery critical", present=False)
+        screen_has("charging", "Battery low", present=False)
+    finally:
+        r.cmd("battery real")
+        if "power " in " ".join(r.cmd("help")):
+            r.cmd("power real")
+    mark = "FAIL" if res["failures"] else "ok  " if not res["warnings"] else "WARN"
+    print("%s battery check (injected: none, 7.9 V, 6.7 V low, 6.3 V critical, 7.5 V charging)" % mark)
+    for w in res["failures"] + res["warnings"]:
+        print("       - " + w)
+    return res
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-p", "--port")
@@ -478,6 +549,8 @@ def main():
     ap.add_argument("--camera-cycle-only", action="store_true", help="only the camera re-open check")
     ap.add_argument("--no-network", action="store_true", help="skip the network check")
     ap.add_argument("--network-only", action="store_true", help="only the network check")
+    ap.add_argument("--no-battery", action="store_true", help="skip the battery check")
+    ap.add_argument("--battery-only", action="store_true", help="only the battery check")
     ap.add_argument("--rtt-url", help="plain-HTTP URL the Tab5 fetches for the round-trip test "
                                       "(default: a tiny server this script starts on this PC)")
     a = ap.parse_args()
@@ -497,7 +570,8 @@ def main():
     report = {"start": start, "passes": []}
     hung = False
     last_up = int(start.get("uptime_ms", "0"))
-    for p in range(0 if (a.camera_cycle_only or a.network_only) else a.passes):
+    only = a.camera_cycle_only or a.network_only or a.battery_only
+    for p in range(0 if only else a.passes):
         results = {}
         for n in names:
             res = results[n] = {}
@@ -521,13 +595,19 @@ def main():
             for w in res.get("failures", []) + res.get("warnings", []):
                 print("       - " + w)
         report["passes"].append(results)
-    if not a.no_network and not a.camera_cycle_only:
+    if not a.no_battery and (a.battery_only or not only):
+        try:
+            report["battery"] = battery_check(r)
+        except TimeoutError as e:
+            report["battery"] = {"failures": ["NO ANSWER (hang?): %s" % e]}
+            hung = True
+    if not a.no_network and not a.camera_cycle_only and not a.battery_only:
         try:
             report["network"] = network_check(r, names, a.rtt_url)
         except TimeoutError as e:
             report["network"] = {"failures": ["NO ANSWER (hang?): %s" % e]}
             hung = True
-    if not a.no_camera_cycle and not a.network_only:
+    if not a.no_camera_cycle and not a.network_only and not a.battery_only:
         report["camera_cycle"] = camera_cycle(r, names)
     end = r.info()
     report["end"] = end
@@ -554,12 +634,15 @@ def main():
             json.dump(report, f, indent=1)
     warn = any(res.get("warnings") for ps in report["passes"] for res in ps.values())
     warn = warn or bool(report.get("network", {}).get("warnings"))
+    warn = warn or bool(report.get("battery", {}).get("warnings"))
     failed = [res for ps in report["passes"] for res in ps.values() if res.get("failures")]
     failed += [res for res in report.get("camera_cycle", []) if res.get("failures")]
     if report.get("network", {}).get("failures"):
         failed.append(report["network"])
+    if report.get("battery", {}).get("failures"):
+        failed.append(report["battery"])
     if failed:
-        print("\nFAILED: %d demo opening(s) showed an error, got no camera frames or failed the network check (see FAIL above)" % len(failed))
+        print("\nFAILED: %d demo opening(s) showed an error, got no camera frames or failed the network or battery check (see FAIL above)" % len(failed))
     sys.exit(1 if (hung or r.events or failed) else 2 if warn else 0)
 
 

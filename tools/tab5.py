@@ -11,6 +11,9 @@
     python tools/tab5.py wifi set "My network" "my password"   # saved on the Tab5
     python tools/tab5.py wifi ps status          # Wi-Fi power save: on | off | max | default
     python tools/tab5.py wifi rtt http://192.168.1.10:8000/ 20   # 20 HTTP fetches, times in ms
+    python tools/tab5.py battery     # battery: present, volts, mA, charging, %, state, warning shown
+    python tools/tab5.py battery inject 6.7 -700   # pretend a low battery (no battery needed); +mA = charging
+    python tools/tab5.py battery real              # back to the real reading
 
 Uptime in "info" tells you whether the app restarted.
 """

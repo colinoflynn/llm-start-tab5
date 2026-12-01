@@ -17,11 +17,16 @@
  *   IO expander at 0x43 ("expander 0"): pin 2 EXT5V_EN (5 V on the Grove /
  *     expansion header).
  * This demo reads those pins. The one it can switch is CHG_EN (the
- * "Allow charging" switch): with this ESP-IDF firmware nothing else drives it,
- * and M5Stack's own firmware sets it high at start-up.
+ * "Allow charging" switch): tab5_core drives it high at start-up, as M5Stack's
+ * own firmware does; the switch turns it off and on until the next reset.
  *
- * A small task reads the chips 4 times a second (I2C must not run inside LVGL
- * callbacks); an lv_timer copies the numbers to the screen.
+ * The INA226 itself belongs to tab5_core (tab5_battery.h: it reads it once a
+ * second for the menu's battery indicator and the low-battery warnings). This
+ * demo asks it for fresh readings 4 times a second with tab5_battery_sample(),
+ * from a small task (I2C must not run inside LVGL callbacks); an lv_timer
+ * copies the numbers to the screen. Injected values (`power inject` or
+ * `battery inject`) go through tab5_core too, so they drive the indicator and
+ * the warnings as well.
  */
 #include <math.h>
 #include <stdlib.h>
@@ -38,8 +43,6 @@
 
 static const char *TAG = "power_monitor";
 
-#define INA226_ADDR   0x41
-#define SHUNT_OHM     0.005f
 #define CHART_POINTS  120          /* 2 points per second -> one minute */
 #define IDLE_MA       10           /* below this the battery is neither charging nor discharging */
 
@@ -55,14 +58,11 @@ typedef struct {
 
 /* Kept for the whole run of the firmware (the remote command uses them too). */
 static struct {
-    i2c_master_dev_handle_t ina;
     i2c_master_dev_handle_t exp[2];   /* IO expanders 0x43, 0x44 (raw register reads) */
-    bool inject;
-    float inj_v, inj_ma;
     portMUX_TYPE lock;
     power_t last;
     volatile int set_charge;          /* -1 nothing to do, 0/1 = drive CHG_EN */
-    SemaphoreHandle_t i2c_mutex;      /* the demo task and the remote command both read */
+    SemaphoreHandle_t i2c_mutex;      /* the demo task and the remote command both read the expanders */
     StaticSemaphore_t i2c_mutex_buf;
 } g = { .lock = portMUX_INITIALIZER_UNLOCKED, .set_charge = -1 };
 
@@ -79,37 +79,6 @@ static struct {
 } s;
 
 /* ---- reading the chips (task / remote context, never inside LVGL) ---------------- */
-
-static esp_err_t ina_read(uint8_t reg, uint16_t *v)
-{
-    uint8_t b[2];
-    esp_err_t err = i2c_master_transmit_receive(g.ina, &reg, 1, b, 2, 50);
-    *v = (uint16_t)(b[0] << 8 | b[1]);
-    return err;
-}
-
-static esp_err_t ina_init(void)
-{
-    if (g.ina) {
-        return ESP_OK;
-    }
-    i2c_master_bus_handle_t bus = bsp_i2c_get_handle();
-    if (!bus || i2c_master_probe(bus, INA226_ADDR, 50) != ESP_OK) {
-        return ESP_ERR_NOT_FOUND;
-    }
-    i2c_device_config_t cfg = {
-        .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = INA226_ADDR, .scl_speed_hz = 400000,
-    };
-    ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(bus, &cfg, &g.ina), TAG, "add INA226");
-    /* Configuration: average 16 readings of 1.1 ms each, measure shunt + bus
-     * continuously (same settings as M5Stack's own library). */
-    uint8_t w[3] = { 0x00, 0x45, 0x27 };
-    esp_err_t err = i2c_master_transmit(g.ina, w, 3, 50);
-    uint16_t id = 0;
-    ina_read(0xFE, &id);
-    ESP_LOGI(TAG, "INA226 at 0x%02x, manufacturer id 0x%04x (expect 0x5449)", INA226_ADDR, id);
-    return err;
-}
 
 /* Raw registers of IO expander 0 (0x43) or 1 (0x44): direction, output,
  * high-impedance, input. Read directly because the chip's input register does
@@ -150,17 +119,9 @@ static const char *pin_text(int st)
 static power_t read_power(void)
 {
     power_t p = { 0 };
+    /* INA226 via tab5_core (returns the injected values while `power inject` is on) */
+    p.ok = tab5_battery_sample(&p.volts, &p.ma) == ESP_OK;
     xSemaphoreTake(g.i2c_mutex, portMAX_DELAY);
-    if (ina_init() == ESP_OK) {
-        uint16_t shunt, bus;
-        if (ina_read(0x01, &shunt) == ESP_OK && ina_read(0x02, &bus) == ESP_OK) {
-            p.ok = true;
-            p.volts = bus * 1.25e-3f;                                /* 1.25 mV per step */
-            /* 2.5 uV per step across 5 mOhm. The shunt is wired so that charging
-             * reads negative, hence the minus. */
-            p.ma = -((int16_t)shunt * 2.5e-6f / SHUNT_OHM) * 1000.0f;
-        }
-    }
     esp_io_expander_handle_t e1 = bsp_io_expander1_init();
     int want = g.set_charge;
     if (want >= 0 && e1) {
@@ -183,11 +144,6 @@ static power_t read_power(void)
     }
     xSemaphoreGive(g.i2c_mutex);
     portENTER_CRITICAL(&g.lock);
-    if (g.inject) {
-        p.ok = true;
-        p.volts = g.inj_v;
-        p.ma = g.inj_ma;
-    }
     g.last = p;
     portEXIT_CRITICAL(&g.lock);
     return p;
@@ -201,23 +157,6 @@ static void reader_task(void *arg)
     }
     xSemaphoreGive(s.done);
     vTaskDelete(NULL);
-}
-
-/* Very rough charge estimate from the voltage of one cell (resting Li-ion). */
-static int percent_from_cell(float v)
-{
-    static const float curve[][2] = { { 3.30f, 0 }, { 3.60f, 10 }, { 3.70f, 30 }, { 3.80f, 55 },
-                                      { 3.95f, 75 }, { 4.10f, 92 }, { 4.20f, 100 } };
-    if (v <= curve[0][0]) {
-        return 0;
-    }
-    for (int i = 1; i < 7; i++) {
-        if (v < curve[i][0]) {
-            float f = (v - curve[i - 1][0]) / (curve[i][0] - curve[i - 1][0]);
-            return (int)(curve[i - 1][1] + f * (curve[i][1] - curve[i - 1][1]));
-        }
-    }
-    return 100;
 }
 
 static const char *state_text(const power_t *p)
@@ -259,7 +198,8 @@ static void ui_tick(lv_timer_t *t)
         lv_label_set_text_fmt(s.volts, "%.2f V", (double)p.volts);
         lv_label_set_text_fmt(s.amps, "%+.0f mA", (double)p.ma);
         lv_label_set_text_fmt(s.watts, "%.2f W   ~%d %% (%.2f V per cell)",
-                              (double)(fabsf(p.ma) * p.volts / 1000.0f), percent_from_cell(cell), (double)cell);
+                              (double)(fabsf(p.ma) * p.volts / 1000.0f),
+                              tab5_battery_percent_from_volts(p.volts), (double)cell);
     }
     lv_label_set_text(s.state, state_text(&p));
     if (p.exp_ok && !lv_obj_has_state(s.charge_sw, LV_STATE_PRESSED)) {
@@ -403,12 +343,9 @@ static void cmd_power(const char *args)
     int argc = tab5_remote_split(buf, argv, 4);
     const char *sub = argc ? argv[0] : "status";
     if (!strcmp(sub, "inject") && argc == 3) {
-        portENTER_CRITICAL(&g.lock);
-        g.inj_v = strtof(argv[1], NULL);
-        g.inj_ma = strtof(argv[2], NULL);
-        g.inject = true;
-        portEXIT_CRITICAL(&g.lock);
-        tab5_remote_reply("injecting %.2f V %+.0f mA until 'power real'", (double)g.inj_v, (double)g.inj_ma);
+        float v = strtof(argv[1], NULL), ma = strtof(argv[2], NULL);
+        tab5_battery_inject(v, ma);         /* also drives the menu indicator and the warnings */
+        tab5_remote_reply("injecting %.2f V %+.0f mA until 'power real'", (double)v, (double)ma);
     } else if (!strcmp(sub, "charge") && argc == 2) {
         g.set_charge = !strcmp(argv[1], "on");
         read_power();
@@ -423,12 +360,12 @@ static void cmd_power(const char *args)
                               err == ESP_OK ? "" : " (read failed)");
         }
     } else if (!strcmp(sub, "real")) {
-        g.inject = false;
+        tab5_battery_inject_off();
         tab5_remote_reply("using the INA226 again");
     } else if (!strcmp(sub, "status")) {
         power_t p = read_power();       /* also works while the demo is closed */
         tab5_remote_reply("ina226 %s%s volts %.3f ma %+.1f", p.ok ? "ok" : "missing",
-                          g.inject ? " (injected)" : "", (double)p.volts, (double)p.ma);
+                          tab5_battery_injecting() ? " (injected)" : "", (double)p.volts, (double)p.ma);
         tab5_remote_reply("state %s", state_text(&p));
         if (p.exp_ok) {
             tab5_remote_reply("CHG_EN: %s", pin_text(p.chg_en));

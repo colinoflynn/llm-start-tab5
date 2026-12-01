@@ -17,6 +17,7 @@
 #include "esp_err.h"
 #include "lvgl.h"
 #include "tab5_demo.h"
+#include "tab5_battery.h"
 
 #ifdef __cplusplus
 extern "C" {

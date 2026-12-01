@@ -341,8 +341,9 @@ static void cmd_texts(const char *args)
         tab5_remote_reply("error display busy");
         return;
     }
-    int n = collect_texts(lv_screen_active(), t, 0);
-    n = collect_texts(lv_layer_top(), t, n);
+    /* top layer first (warnings, pop-ups): a full menu alone fills the 64 slots */
+    int n = collect_texts(lv_layer_top(), t, 0);
+    n = collect_texts(lv_screen_active(), t, n);
     tab5_unlock();
     for (int i = 0; i < n; i++) {
         tab5_remote_reply("text %s", t[i]);

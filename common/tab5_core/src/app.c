@@ -161,6 +161,7 @@ static void build_menu(void)
         lv_obj_set_style_text_color(tag, lv_color_hex(COLOR_FAINT), 0);
         lv_obj_set_pos(tag, 26, 76);
     }
+    tab5_battery_menu_attach(s_menu);      /* top right, hidden without a battery */
 
     lv_obj_t *sub = lv_label_create(s_menu);
     lv_label_set_text_fmt(sub, "%d demos. Tap one to open it, Back returns here.", s_ndemos);
@@ -392,6 +393,7 @@ void tab5_app_run(void)
     tab5_rtc_init();                     /* reads UTC: before the time zone is set */
     tab5_tz_init();
     tab5_remote_start();
+    tab5_battery_start();
 
     tab5_lock(-1);
     if (s_single) {

@@ -10,7 +10,8 @@ tools below before saying it works** (screenshot + log; say what you could not c
 ## Layout
 
 ```
-common/tab5_core/     board start-up, demo registry, tour menu, USB remote control   tab5.h, tab5_demo.h
+common/tab5_core/     board start-up, demo registry, tour menu, USB remote control,  tab5.h, tab5_demo.h,
+                      battery reading + indicator + low-battery warnings            tab5_battery.h
 common/tab5_wifi/     Wi-Fi in one call, internet time, HTTP GET, Wi-Fi picker UI   tab5_wifi.h
 common/tab5_net/      HTTP(S) requests + JSON, small web server                     tab5_net.h
 common/tab5_camera/   camera frames, live preview widget, JPEG, PPA scaler, inject  tab5_camera.h
@@ -64,11 +65,13 @@ python tools/tab5.py wifi ps status | on | off | default        # Wi-Fi power sa
 python tools/tab5.py wifi reconnect                            # drop and re-join the network (tests)
 python tools/tab5.py wifi rtt http://HOST:PORT/ 20             # 20 plain-HTTP fetches, times in ms
 python tools/tab5.py tz "AST4ADT,M3.2.0,M11.1.0"               # time zone (POSIX TZ); default Halifax, NS
+python tools/tab5.py battery [inject VOLTS MA | real]          # battery status / pretend a battery (+mA = charging)
 python tools/files.py ls /storage | get PATH | put LOCAL /storage/x | rm PATH
 python tools/camera.py inject pic.jpg | real | grab -o seen.jpg | orient [ROT MX MY --save] | stats
 python tools/selftest.py [--passes 3 --full] [--only a,b]  # run every demo, drive it, report what broke (~5 min/pass)
                                                     # + network check (~1.5 min; --network-only) + camera re-open
-                                                    # check (~3 min; --camera-cycle-only)
+                                                    # check (~3 min; --camera-cycle-only) + battery
+                                                    # check with injected values (~40 s; --battery-only)
 python tools/tab5.py texts                          # visible text labels of the current screen (error messages)
 python prebuilt/flash.py [-p PORT]                  # flash a release image, keeps saved Wi-Fi
 setup/setup.sh                                       # (re)install ESP-IDF; safe to re-run
@@ -96,13 +99,15 @@ tty.), Windows `COM5`. Never `idf.py monitor` from an agent (interactive): use t
 Injection (test without a person): `camera.py inject` (camera sees a picture,
 `tools/testdata/`), `tab5.py audio inject tone 1000 30 | wav claps | real`, `tab5.py audio test`
 (speaker -> mic loopback), `tab5.py imu inject AX AY AZ | play shake | real`,
-`tab5.py power inject V MA | real`, `tab5.py grove input 1 | analog 1650 | real`, `tab5.py tap/drag`.
+`tab5.py battery inject V MA | real` (= `power inject`/`power real`: both drive the menu's battery
+indicator and the low-battery warnings), `tab5.py grove input 1 | analog 1650 | real`, `tab5.py tap/drag`.
 
 ## Helper APIs (one line each; full comments in the headers)
 
 | Header | What you get |
 |---|---|
 | `tab5.h` | `tab5_lock/unlock` (LVGL from your tasks), backlight, `tab5_touch_read` (all fingers), RTC + time zone, `tab5_log_heap`, `tab5_board_version()`, `tab5_display_framebuffer/refresh_hz/wait_vsync`, `tab5_remote_add_command/reply`, `tab5_app_on_start` |
+| `tab5_battery.h` (in tab5.h) | `tab5_battery_get` (present, volts, mA, charging, percent estimate, state none/ok/low/critical; cached, once a second), shortcuts `tab5_battery_present/volts/ma/charging/percent/state`, `tab5_battery_sample` (fresh I2C reading, from a task), `tab5_battery_inject/inject_off` |
 | `tab5_demo.h` | `TAB5_DEMO(name, .title, .description, .icon, .order, .group, .start, .stop)`, `tab5_demo_launch/back` |
 | `tab5_wifi.h` | `tab5_wifi_connect(ms)`, state/listeners, scan, `tab5_time_sync`, `tab5_http_get`, `tab5_wifi_picker_create`, `tab5_wifi_started`, C6 version, `tab5_wifi_set_power_save` |
 | `tab5_net.h` | `tab5_net_get_json`, `tab5_net_post_json`, `tab5_net_request` (any method/headers), JSON path helpers, `tab5_net_server_start/stop` (web server), `tab5_net_device_id` |
@@ -131,7 +136,7 @@ Injection (test without a person): `camera.py inject` (camera sees a picture,
 | control the Tab5 from a browser / curl | `demos/web_remote` |
 | dashboard of web checks, MQTT, webhooks | `demos/status_board` |
 | GPIO, PWM, ADC, I2C sensors on Grove | `demos/grove_io` |
-| battery / current | `demos/power_monitor` |
+| battery / current, battery % in your demo | `demos/power_monitor`, `tab5_battery.h` |
 | files on SD card / internal flash, image viewer | `demos/sd_files` |
 | alarms, sleep, wake-up | `demos/sleep_alarm` |
 | chip/board facts, benchmark | `demos/sys_info` |
@@ -252,6 +257,18 @@ Injection (test without a person): `camera.py inject` (camera sees a picture,
   the Tab5 on; touch (GPIO23) wakes light sleep only.
 - Charging: tab5_core drives CHG_EN high at start-up like M5Stack's firmware (UNVERIFIED, no
   battery on the bench). INA226 reads ~1 V / 0 mA without a battery. Grove 5 V is off at boot.
+- Battery (NP-F550, 2S Li-ion, ~8.2-8.4 V full, the pack switches itself off below ~6.0 V): the
+  INA226 (I2C 0x41) belongs to tab5_core (`src/battery.c`), read once a second by task `tab5_batt`;
+  demos read it through `tab5_battery.h`, never their own I2C device (power_monitor samples 4/s with
+  `tab5_battery_sample`). Below 5 V = no battery: no indicator, no warnings. Menu header: battery
+  indicator top right (hidden without a battery). On LVGL's top layer, over any demo and standalone
+  builds: one "Battery low" message (auto-closes after 10 s or on tap) below
+  `CONFIG_TAB5_BATTERY_LOW_MV` (6800, ~15 %), a red bottom banner "Battery critical" below
+  `CONFIG_TAB5_BATTERY_CRITICAL_MV` (6400); 150 mV hysteresis, ~5 s persistence, never while charging
+  (> +20 mA). Thresholds and the percent curve are ESTIMATES under load (charging reads high), not
+  calibrated with a real pack. No automatic shutdown (the pack protects itself). Direct frame-buffer
+  demos (Pine Drop) draw over the top layer, so the warnings may not show there. `tab5.py battery`
+  reports `indicator` and `warning` (none / low_message / critical_banner); `texts` lists the top layer first.
 - PI4IOE5V6408 expander: input register does not show driven outputs; outputs need
   `set_output_mode(PUSH_PULL)`. `gpio_reset_pin` disables input in IDF 5.5.
   Port A: G53 SDA / G54 SCL; Ext.Port1: G0 G1 G49 G50; 3.3 V signals only.
